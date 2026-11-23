@@ -30,6 +30,9 @@ This file is for *developing* Switchboard. The dispatcher's own rules are in `di
   (or in the list) until someone accepts it in the terminal or on the phone.
   `waitingForTrust` (actions.ts) finds those: spawns from the last 6 h whose sb-*/pk-* tmux is alive, unregistered, and shows the
   prompt (blocked folders skipped before the pane is read). `/api/state` `trustWaits` → grey rows; "Trust it" = Down, Enter, only for a listed one.
+  Same rows for "Allow external CLAUDE.md file imports?" (`kind: "imports"`, button "Allow imports" = Down, Enter): a game spawn in
+  ~/GameProjects (its CLAUDE.md imports ~/.claude/vedran.local.md) sat there with nothing on the page (2026-11-23). Any other
+  "Enter to confirm" dialog → `kind: "other"`, no button, the row says `sb attach <tmux>`. Only spawns from the last 6 h.
 - `ListAgents` may not list `game`-profile sessions, so the dispatcher can't message those.
 - The dispatcher's model is set in `dispatcher/settings.json` (`"model": "sonnet"`), because Pocket's start API has no model field.
 - Rebuilding notice/chat HTML on every poll swallows clicks: only touch the DOM when the content changed.

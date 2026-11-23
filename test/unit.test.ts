@@ -778,6 +778,55 @@ test("trust prompt: a spawned session waiting at it is listed (not when blocked 
   }
 });
 
+test("startup prompts: the external-imports dialog (game folders) is listed as imports and answered Yes; unknown dialogs get no keys", async () => {
+  const { waitingForTrust, trustSession, startupPrompt } = await import("../src/actions.ts");
+  const { OWN_TMUX } = await import("../src/tmux.ts");
+  const { execFileSync } = await import("node:child_process");
+  const { appendFileSync, readFileSync } = await import("node:fs");
+  // Captured from a real game-profile spawn in ~/GameProjects (Claude Code, 2026-11-23).
+  const IMPORTS = `${"─".repeat(60)}
+  Allow external CLAUDE.md file imports?
+
+  This project's CLAUDE.md or .claude/rules imports files outside the current working directory. Never allow this for
+  third-party repositories.
+
+  External imports:
+    /Users/x/.claude/vedran.local.md
+
+  ❯ No, disable external imports
+    Yes, allow external imports
+
+  Enter to confirm · Esc to cancel`;
+  assert.deepEqual(startupPrompt(IMPORTS), { kind: "imports", title: "Allow external CLAUDE.md file imports?" });
+  assert.equal(startupPrompt("Some new question?\n❯ 1. A\nEnter to confirm · Esc to cancel")?.kind, "other");
+  assert.equal(startupPrompt("> working on it"), undefined);
+  const log = path.join(fx.state, "spawned.jsonl");
+  const before = existsSync(log) ? readFileSync(log, "utf8") : "";
+  const keys = path.join(home, "imports-keys.txt"), keys2 = path.join(home, "other-keys.txt");
+  const panes: Record<string, string> = {
+    "sb-game-alpha-9": `printf 'Allow external CLAUDE.md file imports?\\nEnter to confirm\\n'; stty -echo; cat > ${keys}`,
+    "sb-game-alpha-8": `printf 'Pick a theme\\nEnter to confirm\\n'; stty -echo; cat > ${keys2}`,
+  };
+  for (const [t, pane] of Object.entries(panes)) execFileSync("tmux", [...OWN_TMUX, "new-session", "-d", "-s", t, "sh", "-c", pane]);
+  const at = Date.now();
+  appendFileSync(log, [
+    { name: "Game new", cwd: fx.folders.a, profile: "game", attach: "sb attach sb-game-alpha-9", at },
+    { name: "Odd one", cwd: fx.folders.a, profile: "game", attach: "sb attach sb-game-alpha-8", at },
+  ].map((e) => JSON.stringify(e)).join("\n") + "\n");
+  try {
+    await waitFor(() => waitingForTrust(config).length === 2);
+    assert.deepEqual(waitingForTrust(config).map((w) => [w.name, w.kind]).sort(), [["Game new", "imports"], ["Odd one", "other"]]);
+    assert.throws(() => trustSession("sb-game-alpha-8", config), (e: any) => e.status === 409 && /sb attach sb-game-alpha-8/.test(e.message));
+    assert.deepEqual(trustSession("sb-game-alpha-9", config), { trusted: "Game new" });
+    await waitFor(() => existsSync(keys) && readFileSync(keys, "utf8").length > 0);
+    assert.match(readFileSync(keys, "utf8"), /\x1b(\[|O)B/, "Down arrow sent (Yes, allow external imports)");
+    assert.ok(!existsSync(keys2) || readFileSync(keys2, "utf8") === "", "nothing typed into the unknown dialog");
+  } finally {
+    for (const t of Object.keys(panes)) try { execFileSync("tmux", [...OWN_TMUX, "kill-session", "-t", `=${t}:`], { stdio: "ignore" }); } catch {}
+    writeFileSync(log, before);
+  }
+});
+
 // ---- AskUserQuestion picker. Screens are real `capture-pane -p` captures of Claude Code 2.1.300 (2026-10-30), names swapped. ----
 const RULE = "─".repeat(60);
 const PICKER_FIRST = `❯ Ask me a few things for ABC-12.

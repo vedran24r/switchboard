@@ -899,6 +899,33 @@ const HELPERS = () => {
     T.eq($("trustwaits-list").children.length, 0, "gone once state has none");
     return "ok";
   });
+  await check("startup prompts: an imports wait gets Allow imports; an unknown dialog says sb attach and has no button", A, async () => {
+    const real = window.fetch, posts = [];
+    const waits = [
+      { name: "Game new", tmux: "sb-game-alpha-9", cwd: "/x/alpha", profile: "game", at: Date.now(), kind: "imports", title: "Allow external CLAUDE.md file imports?" },
+      { name: "Odd one", tmux: "sb-game-alpha-8", cwd: "/x/alpha", profile: "game", at: Date.now(), kind: "other", title: "Pick a theme" },
+    ];
+    window.fetch = async (u, o) => {
+      if (String(u) === "/api/session/trust") { posts.push(JSON.parse(o.body)); return new Response(JSON.stringify({ trusted: "Game new" }), { headers: { "content-type": "application/json" } }); }
+      const res = await real(u, o);
+      if (!String(u).startsWith("/api/state")) return res;
+      const d = await res.json(); d.trustWaits = waits;
+      return new Response(JSON.stringify(d), { headers: { "content-type": "application/json" } });
+    };
+    try {
+      for (let i = 0; i < 40 && $("trustwaits-list").querySelectorAll(".trustwait").length < 2; i++) await T.sleep(100);
+      const [imp, other] = $("trustwaits-list").querySelectorAll(".trustwait");
+      T.assert(imp && /external imports/.test(imp.textContent), "imports row");
+      T.eq(imp.querySelector("[data-trust]").textContent, "Allow imports", "button label");
+      T.assert(other && /Pick a theme/.test(other.textContent) && /sb attach sb-game-alpha-8/.test(other.textContent), "other row says where");
+      T.eq(other.querySelector("[data-trust]"), null, "no button on an unknown dialog");
+      imp.querySelector("[data-trust]").click();
+      for (let i = 0; i < 30 && !posts.length; i++) await T.sleep(100);
+      T.eq(posts, [{ tmux: "sb-game-alpha-9" }], "posted");
+    } finally { window.fetch = real; }
+    for (let i = 0; i < 40 && $("trustwaits-list").children.length; i++) await T.sleep(100);
+    return "ok";
+  });
   await check("desktop: ＋ New in the session list opens a centred box; Esc closes it", A, async () => {
     $("newbtn-list").click();
     for (let i = 0; i < 40 && !$("ns-folders").querySelector(".nsf"); i++) await T.sleep(100);

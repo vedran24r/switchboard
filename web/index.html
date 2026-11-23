@@ -477,6 +477,7 @@
   .trustwait { display: flex; gap: 8px; align-items: center; padding: 6px 10px; margin-top: 6px; border: 1px dashed var(--stale); border-radius: 8px;
     background: var(--panel); color: var(--muted); font-size: 12.5px; }
   .trustwait b { color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .trustwait .twhint { font-size: 12px; } .trustwait .twhint code { user-select: all; }
   .trustwait button { margin-left: auto; flex: none; }
   #list .trustwait { font-size: 15px; padding: 10px 12px; }
   #list h1 { display: flex; align-items: center; justify-content: space-between; }
@@ -2458,10 +2459,17 @@ async function poll() {
   firstLoad = false;
   setTimeout(poll, document.hidden ? 5000 : 1500);
 }
-/* Sessions Switchboard started that wait at "trust this folder": not registered yet, so a grey row with a Trust it button. */
+/* Sessions Switchboard started that wait at a startup prompt ("trust this folder", "Allow external CLAUDE.md file
+   imports?", or another dialog): not registered yet, so a grey row; the first two get a button, others say where to answer. */
+const TRUST_LABEL = { trust: "Trust it", imports: "Allow imports" };
 function renderTrustWaits(list) {
-  const html = list.map((w) => `<div class="trustwait" title="${esc(short(w.cwd))}">⏳ <b>${esc(w.name)}</b> waits at the trust prompt
-    <button type="button" class="newbtn" data-trust="${esc(w.tmux)}">Trust it</button></div>`).join("");
+  const html = list.map((w) => {
+    const kind = w.kind || "trust", label = TRUST_LABEL[kind];
+    const what = kind === "trust" ? "waits at the trust prompt" : kind === "imports" ? "asks to allow its CLAUDE.md's external imports" : `waits at a prompt: “${esc(w.title || "")}”`;
+    const act = label ? `<button type="button" class="newbtn" data-trust="${esc(w.tmux)}" data-label="${label}">${label}</button>`
+      : `<span class="twhint">answer it in its terminal: <code>sb attach ${esc(w.tmux)}</code></span>`;
+    return `<div class="trustwait" data-kind="${kind}" title="${esc(short(w.cwd))}${w.title ? " · " + esc(w.title) : ""}">⏳ <b>${esc(w.name)}</b> ${what} ${act}</div>`;
+  }).join("");
   {
     const box = $("trustwaits-list");
     if (box.dataset.html !== html) { box.dataset.html = html; box.innerHTML = html; }
@@ -2470,8 +2478,8 @@ function renderTrustWaits(list) {
 document.addEventListener("click", async (e) => {
   const btn = e.target.closest?.("[data-trust]");
   if (!btn) return;
-  btn.disabled = true; btn.textContent = "Trusting…";
-  try { await post("/api/session/trust", { tmux: btn.dataset.trust }); } catch (err) { alert(err.message); btn.disabled = false; btn.textContent = "Trust it"; }
+  btn.disabled = true; btn.textContent = "Answering…";
+  try { await post("/api/session/trust", { tmux: btn.dataset.trust }); } catch (err) { alert(err.message); btn.disabled = false; btn.textContent = btn.dataset.label || "Trust it"; }
 });
 
 /* ---------- Phone ---------- */
@@ -2618,7 +2626,7 @@ $("ns-form").addEventListener("submit", async (e) => {
     const local = $("ns-localon").checked;
     const r = await post("/api/spawn", { cwd: newCwd, name, prompt, ...(local ? { local: true } : {}) }, 90_000);
     closeNew();
-    $("ns-done").textContent = `Started ${r.local ? "🦙 " : ""}${r.name} in ${$("ns-folder").textContent}. It shows up here once it's running (a folder opened for the first time asks to be trusted first).`;
+    $("ns-done").textContent = `Started ${r.local ? "🦙 " : ""}${r.name} in ${$("ns-folder").textContent}. It shows up here once it's running (if Claude asks something first, like trusting the folder, a grey row says so).`;
     setTimeout(() => { if ($("ns-done").textContent.startsWith(`Started ${r.name} `)) $("ns-done").textContent = ""; }, 60_000);
     if (phone) setTab("list");
   } catch (err) { $("ns-error").textContent = err.net ? "No connection to the Mac. Nothing was started; try again." : err.message; }

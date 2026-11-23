@@ -138,24 +138,38 @@ export function takeOver(sessionId: string, config: Config = loadConfig()): { tm
   return { tmux: tname, attach: `sb attach ${tname}` };
 }
 
-/** A session Switchboard started that isn't in the registry yet because it sits at Claude's first-run "trust this folder" prompt. */
-export interface TrustWait { name: string; tmux: string; cwd: string; profile: string; at: number }
+/**
+ * A session Switchboard started that isn't in the registry yet because it sits at one of Claude's startup prompts:
+ * "trust this folder", "Allow external CLAUDE.md file imports?" (a folder whose CLAUDE.md imports files outside it, like
+ * ~/GameProjects importing ~/.claude/vedran.local.md, on a profile that hasn't answered it yet), or any other
+ * "Enter to confirm" dialog (kind "other": no button, the row says to answer it in the terminal).
+ */
+export interface TrustWait { name: string; tmux: string; cwd: string; profile: string; at: number; kind: "trust" | "imports" | "other"; title: string }
 
 const TRUST_PROMPT = /trust this folder/i;
+const IMPORTS_PROMPT = /Allow external CLAUDE\.md file imports/i;
+const STARTUP_DIALOG = /Enter to confirm/i;
 const tmuxOf = (attach: unknown) => String(attach ?? "").match(/(?:attach -t|sb attach) (\S+)$/)?.[1];
 const paneText = (tmux: string) => {
   try {
     return execFileSync("tmux", [...socketFor(tmux), "capture-pane", "-p", "-t", `=${tmux}:`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   } catch { return ""; } // ended, or its tmux server isn't running
 };
+/** Which startup prompt a pane shows, if any, and its first line of text (the dialog's title). */
+export function startupPrompt(text: string): { kind: TrustWait["kind"]; title: string } | undefined {
+  const kind = TRUST_PROMPT.test(text) ? "trust" : IMPORTS_PROMPT.test(text) ? "imports" : STARTUP_DIALOG.test(text) ? "other" : undefined;
+  if (!kind) return;
+  const title = text.split("\n").map((l) => l.trim()).find((l) => l && !/^[─━-]+$/.test(l)) ?? "";
+  return { kind, title: title.slice(0, 120) };
+}
 
 /**
- * Spawns from the last 6 h (`spawned.jsonl`) whose tmux session is alive, matches no registered session, and shows the
- * trust prompt. Blocked folders are skipped before their pane is read. The newest spawn wins when two share a tmux name.
+ * Spawns from the last 6 h (`spawned.jsonl`) whose tmux session is alive, matches no registered session, and shows a
+ * startup prompt. Blocked folders are skipped before their pane is read. The newest spawn wins when two share a tmux name.
  */
 export function waitingForTrust(config: Config = loadConfig(), sessions: Session[] = listSessions(config)): TrustWait[] {
   const registered = new Set(sessions.map((s) => s.tmux?.split(":")[0]).filter(Boolean));
-  const byTmux = new Map<string, TrustWait>();
+  const byTmux = new Map<string, Omit<TrustWait, "kind" | "title">>();
   try {
     for (const line of readFileSync(path.join(STATE_DIR, "spawned.jsonl"), "utf8").split("\n")) {
       let e: any;
@@ -165,13 +179,23 @@ export function waitingForTrust(config: Config = loadConfig(), sessions: Session
       byTmux.set(tmux, { name: String(e.name ?? tmux), tmux, cwd: String(e.cwd ?? ""), profile: String(e.profile ?? ""), at: Number(e.at) });
     }
   } catch {}
-  return [...byTmux.values()].filter((w) => !registered.has(w.tmux) && !isBlocked(w.cwd, config) && TRUST_PROMPT.test(paneText(w.tmux)));
+  const out: TrustWait[] = [];
+  for (const w of byTmux.values()) {
+    if (registered.has(w.tmux) || isBlocked(w.cwd, config)) continue;
+    const p = startupPrompt(paneText(w.tmux));
+    if (p) out.push({ ...w, ...p });
+  }
+  return out;
 }
 
-/** "Trust it" on a waiting session: picks "Yes, I trust this folder" (the second option), like acceptTrust for the dispatcher. */
+/**
+ * "Trust it" / "Allow imports" on a waiting session: picks the second option ("Yes, I trust this folder" / "Yes, allow
+ * external imports"), like acceptTrust for the dispatcher. Other dialogs are never answered from here.
+ */
 export function trustSession(tmux: string, config: Config = loadConfig()): { trusted: string } {
   const w = waitingForTrust(config).find((x) => x.tmux === tmux);
   if (!w) throw refuse("No trust prompt showing there any more", 404);
+  if (w.kind === "other") throw refuse(`${w.name} waits at a prompt Switchboard doesn't answer ("${w.title}"). Answer it in its terminal: sb attach ${w.tmux}`, 409);
   execFileSync("tmux", [...socketFor(tmux), "send-keys", "-t", `=${tmux}:`, "Down", "Enter"]);
   return { trusted: w.name };
 }
