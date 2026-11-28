@@ -250,6 +250,14 @@
   aside:not(.termview) #p-term, aside.termview #p-log, aside.termview #p-newpill { display: none !important; }
   /* Changes view: the changed files, then one file's diff (escaped text, +/- coloured). */
   aside:not(.changesview) #p-changes, aside.changesview #p-log, aside.changesview #p-newpill { display: none !important; }
+  /* "Working…" under the open session's chat: a muted line like a tool row, with typing dots. It sits outside the log, so
+     showing/hiding it only resizes the log, and the log's ResizeObserver keeps the reading position. */
+  .pthinking { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 3px 10px 4px; font-size: 12.5px; color: var(--muted); }
+  .pthinking[hidden], aside.termview .pthinking, aside.changesview .pthinking { display: none !important; }
+  .pthinking .tl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pthinking .dots { display: inline-flex; gap: 3px; flex: none; }
+  .pthinking .dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--working); animation: blink .7s infinite alternate; }
+  .pthinking .dots i:nth-child(2) { animation-delay: .23s; } .pthinking .dots i:nth-child(3) { animation-delay: .46s; }
   .pchanges { margin: 4px 0 0; min-height: 120px; overflow: auto; font-size: 12.5px; overscroll-behavior: contain; }
   aside.open > div.pchanges { flex: 1 1 auto; }
   .pchanges .chead { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; padding: 2px 0 6px; position: sticky; top: 0; left: 0; background: var(--panel); }
@@ -1942,6 +1950,7 @@ function select(id) {
     </div>
     <div class="pview" id="p-view"><button type="button" data-view="chat">Chat</button><button type="button" data-view="term" title="What its terminal shows now (read-only)">Terminal</button><button type="button" data-view="changes" title="Files changed in its folder (git), and their diffs">Changes</button><button type="button" class="tz" data-tz="-1" title="Smaller terminal text">A−</button><button type="button" class="tz" data-tz="1" title="Bigger terminal text">A+</button></div>
     <div class="plog" id="p-log"><div class="hint">Loading…</div></div>
+    <div class="pthinking" id="p-thinking" role="status" aria-live="polite" hidden><span class="dots"><i></i><i></i><i></i></span><span class="tl"></span></div>
     <pre class="pterm" id="p-term" aria-label="Terminal (read-only)"></pre>
     <div class="pchanges" id="p-changes" aria-label="Changed files (read-only)"></div>
     <button type="button" class="newpill" id="p-newpill" hidden>New messages ↓</button>
@@ -1972,6 +1981,7 @@ function renderPopupInfo() {
   const n = nodes.get(selected);
   if (!n) return;
   markSeen(n.s);
+  renderThinking();
   const s = n.s, pct = Math.min(100, s.contextPct);
   $("p-name").textContent = s.display || s.name; $("p-name").title = s.name;
   $("p-meta").textContent = `${s.state.replace("-", " ")}${s.waitingFor ? " · " + s.waitingFor : ""} · ${Math.round(s.contextTokens / 1000)}k (${s.contextPct}%) · ${short(s.cwd)} · ${ago(s.lastActivity)} ago`;
@@ -2162,8 +2172,24 @@ async function pollPopup() {
   if (popup.id === id) setTimeout(pollPopup, 2000);
 }
 
+/* While the open session works: what it's doing now (the latest tool, from the session's `doing`) or "Thinking…" when its
+   newest chat line isn't a tool row (then `doing` is just the start of its own text, which the chat already shows). */
+function thinkingLabel(s, chat) {
+  if (s?.state !== "working") return "";
+  const last = chat?.length ? shown(chat).at(-1) : null, doing = (s.doing || "").replace(/\s+/g, " ").trim();
+  return last?.role === "tool" && doing ? doing + "…" : "Thinking…";
+}
+function renderThinking() {
+  const el = $("p-thinking"); if (!el) return;
+  const label = thinkingLabel(nodes.get(popup.id)?.s, popup.chat);
+  if (el._label === label) return; // only touch the DOM when it changed
+  el._label = label; el.hidden = !label;
+  el.querySelector(".tl").textContent = label; el.title = label;
+}
+
 function renderPopupChat(chat) {
   popup.chat = chat;
+  renderThinking();
   settlePending(popup.pending, chat, nodes.get(popup.id)?.s.state === "working");
   const items = [...shown(chat), ...pendingItems(popup.pending)];
   if (items.length) popup.log.sync(items);
