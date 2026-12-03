@@ -16,7 +16,15 @@ export interface AskOption { label: string; send?: string; key?: string }
  * picker from the transcript, so the page can draw the answer form in its "Waiting on you" card too. */
 export interface PickerQuestion { question: string; header?: string; multiSelect?: boolean; options: { label: string; description?: string }[] }
 /** `fill`: numbered questions from its last message ("1. How many…", "2. Does X run…?"), each answered in your own words. */
-export interface Ask { kind: "permission" | "question"; options: AskOption[]; note?: string; question?: string; picker?: boolean; questions?: PickerQuestion[]; fill?: string[] }
+/** `tool`/`detail`: a permission dialog's title ("Bash command") and body (the command and its description), from the screen. */
+export interface Ask { kind: "permission" | "question"; options: AskOption[]; note?: string; question?: string; picker?: boolean; questions?: PickerQuestion[]; fill?: string[]; tool?: string; detail?: string }
+
+/**
+ * Claude Code's startup trust prompts: "Do you trust this folder" (first run in a folder) and "Adding a new directory …
+ * Yes, add it" (each `--add-dir` it hasn't seen, asked again every session since 2.1.33x). Both: Down, Enter = yes.
+ * Until it's answered the session isn't in the registry.
+ */
+export const TRUST_PROMPT = /trust this folder|Adding a new directory:/i;
 
 const clean = (s: string) => s.replace(/[*_`]/g, "").replace(/\s+/g, " ").trim();
 /** Button text: at most `n` characters, cut at a word. */
@@ -150,8 +158,32 @@ export function askFromScreen(screen: string): Ask | undefined {
     const m = line.match(/^\s*(?:[❯›>]\s*)?(\d)\.\s+(.+)$/);
     if (m) options.push({ label: `${m[1]}. ${clean(m[2]).slice(0, 60)}`, key: m[1] });
   }
-  return options.length ? { kind: "permission", options } : undefined;
+  return options.length ? { kind: "permission", options, ...permissionText(tail) } : undefined;
 }
+
+/**
+ * What the dialog asks about: the lines between its top rule (or 12 lines up) and "Do you want…". The first is the
+ * title ("Bash command"), the rest the command and its description, kept as drawn (a box's │ edges dropped).
+ */
+function permissionText(tail: string[]): { question?: string; tool?: string; detail?: string } {
+  const q = tail.findLastIndex((l) => /Do you want|Would you like/i.test(l));
+  if (q < 0) return {};
+  let top = q - 1;
+  while (top >= 0 && q - top <= 12 && !/^[\s╭╰]*[─━]{8,}/.test(tail[top]) && !/^\s*(?:[❯›>]\s*)?\d\.\s/.test(tail[top])) top--;
+  const body = tail.slice(top + 1, q).map((l) => l.replace(/^\s*│ ?/, "").replace(/\s*│\s*$/, "")).filter((l) => l.trim());
+  const indent = Math.min(...body.slice(1).map((l) => l.match(/^\s*/)![0].length));
+  return {
+    question: tail[q].replace(/^\s*│?\s*/, "").trim(),
+    ...(body[0] ? { tool: body[0].trim() } : {}),
+    ...(body.length > 1 ? { detail: body.slice(1).map((l) => l.slice(indent).trimEnd()).join("\n").slice(0, 1200) } : {}),
+  };
+}
+
+/** The option keys a permission dialog on this screen offers ("1", "2", …), empty when none is showing. */
+export const permissionKeys = (screen: string): string[] => {
+  const ask = askFromScreen(screen);
+  return ask?.kind === "permission" && !ask.picker ? ask.options.map((o) => o.key!).filter(Boolean) : [];
+};
 
 export function captureScreen(tmux: string): string {
   const name = tmux.split(":")[0];

@@ -231,7 +231,7 @@ function spawnLog(): Map<string, { group: string; at: number }> {
     for (const line of readFileSync(path.join(STATE_DIR, "spawned.jsonl"), "utf8").split("\n")) {
       if (!line) continue;
       const entry = JSON.parse(line);
-      map.set(entry.name, { group: entry.group, at: entry.at });
+      if (!entry.takeover) map.set(entry.name, { group: entry.group, at: entry.at }); // a takeover resumes, it didn't start it
     }
   } catch {}
   return map;
@@ -242,7 +242,7 @@ export function listSessions(config: Config = loadConfig()): Session[] {
   const sessions: Session[] = [];
   // One session can sit in the registry twice (two pids or config dirs after /clear, a resume or a moved cwd):
   // keep the entry updated last, so the map shows one row per sessionId.
-  const newest = new Map<string, { at: number; index: number }>();
+  const newest = new Map<string, { at: number; tmux: boolean; index: number }>();
   const now = Date.now();
   for (const { profile, dir } of configDirs()) {
     const registry = path.join(dir, "sessions");
@@ -265,19 +265,28 @@ export function listSessions(config: Config = loadConfig()): Session[] {
       const name = info.name ?? path.basename(info.cwd);
       const style = styleFor(name, info.cwd, config);
       const isDisp = info.cwd === path.join(STATE_DIR, "dispatcher");
-      // Permission dialog on screen beats text; only for sessions waiting/idle, never the dispatcher itself.
+      // Permission dialog on screen beats text; only for sessions waiting/idle. The dispatcher only gets its permission
+      // dialogs (its questions are in the main chat already).
       let ask: Ask | undefined;
-      if (!isDisp && (state === "needs-you" || state === "idle" || t.question)) {
+      const blocked = !!isBlocked(info.cwd, config);
+      if (isDisp) {
+        if (state === "needs-you" && info.tmux) ask = askFromScreen(captureScreen(info.tmux));
+        if (ask?.kind !== "permission" || ask.picker) ask = undefined;
+      } else if (state === "needs-you" || state === "idle" || t.question) {
         if (t.question) ask = askFromQuestion(t.question);
         if (!ask && state === "needs-you" && info.tmux) ask = askFromScreen(captureScreen(info.tmux));
         ask ??= askFromText(t.finalText);
       }
+      // A blocked (client) folder's command text stays off the page, like its terminal.
+      if (ask && blocked) { delete ask.detail; delete ask.tool; }
       // An unanswered AskUserQuestion means its picker is waiting on Vedran, whatever the registry says.
       if (!isDisp && t.question && (state === "idle" || state === "stale")) state = "needs-you";
-      const updatedAt = Math.max(info.updatedAt ?? 0, info.statusUpdatedAt ?? 0);
+      // A taken-over session runs twice for a while (the original terminal and its tmux copy): the tmux one is the
+      // row to keep, since that's the one the page can type into.
+      const updatedAt = Math.max(info.updatedAt ?? 0, info.statusUpdatedAt ?? 0), inTmux = !!info.tmux;
       const seen = newest.get(info.sessionId);
-      if (seen && seen.at >= updatedAt) continue;
-      newest.set(info.sessionId, { at: updatedAt, index: seen?.index ?? sessions.length });
+      if (seen && (seen.tmux > inTmux || (seen.tmux === inTmux && seen.at >= updatedAt))) continue;
+      newest.set(info.sessionId, { at: updatedAt, tmux: inTmux, index: seen?.index ?? sessions.length });
       sessions[seen?.index ?? sessions.length] = {
         name,
         display: displayName(name, info.cwd, !!info.name),
@@ -304,7 +313,7 @@ export function listSessions(config: Config = loadConfig()): Session[] {
         lastReplyAt: t.lastReplyAt,
         ...style,
         ask,
-        askBlocked: !!isBlocked(info.cwd, config),
+        askBlocked: blocked,
         spawnedBy: spawned.get(name),
         transcript,
       };

@@ -161,6 +161,14 @@ This file is for *developing* Switchboard. The dispatcher's own rules are in `di
   `spawnSession({ local })` checks it first and always uses our own tmux with `startInOwnTmux(..., command)`; Pocket can only
   start `claude`. The launcher takes claude's arguments. The page marks rows whose transcript `model` isn't `claude*`/`<synthetic>`
   (`isLocal`). The button stays hidden while `localModel` is unset (the test server has none; the browser test stubs `/api/local`).
+- Every claude we start gets `--add-dir ~/.switchboard/uploads`, and Claude Code 2.1.33x asks "Adding a new directory … ❯ No,
+  exit / Yes, add it" for it each session, before it registers. `TRUST_PROMPT` (asks.ts) covers it and "trust this folder";
+  a takeover is logged to spawned.jsonl (`takeover: <id>`, skipped by `spawnLog`) so it gets a Trust it row, and a second
+  takeover of the same id is refused while one is alive (2026-12-03: three stuck copies, "isn't in tmux" for good).
+  `listSessions` dedupe prefers the registry entry with `tmux` over a newer one without it (the original keeps running).
+- Permission dialogs: `askFromScreen` takes `tool` (title) and `detail` (command) from the lines between the dialog's top
+  rule and "Do you want…"; blocked folders drop both. The dispatcher gets permission asks only (`feed.ask`, drawn in
+  `#notice`), and `pressKey` on it only accepts a key the dialog on its screen offers now (`permissionKeys`).
 - The session list is in start order (`Session.startedAt`, the registry's `startedAt`), never re-sorted by state: Vedran
   found rows jumping around mid-use confusing (2026-11-04). Marks and the "Waiting on you" cards show who needs him.
 - The sheet's chips/keys/type bar (`#p-tools`) is behind a "⌨ Keys" toggle (`toolsOpen`, closed on every load; open it covered

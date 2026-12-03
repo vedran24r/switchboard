@@ -1044,6 +1044,31 @@ const HELPERS = () => {
     T.eq(T.sent.length, 0, "nothing went to Switchboard");
     return "ok";
   });
+  await check("desk: permission prompts show tool and command; Switchboard's own is answered from the notice by key", D, async () => {
+    const real = window.fetch, keys = [], id = T.node("Waiting").s.sessionId;
+    const ask = { kind: "permission", tool: "Bash command (unsandboxed)", detail: "tmux ls <b>&amp;", question: "Do you want to proceed?", options: [{ label: "1. Yes", key: "1" }, { label: "2. No", key: "2" }] };
+    window.fetch = async (u, o) => {
+      if (String(u) === "/api/session/key") { keys.push(JSON.parse(o.body)); return new Response('{"ok":true}', { headers: { "content-type": "application/json" } }); }
+      const res = await real(u, o);
+      if (!String(u).startsWith("/api/state")) return res;
+      const d = await res.json();
+      d.dispatcher = { ...d.dispatcher, state: "needs-you", sessionId: "disp-id", ask };
+      d.sessions = d.sessions.map((x) => x.sessionId === id ? { ...x, state: "needs-you", ask } : x);
+      return new Response(JSON.stringify(d), { headers: { "content-type": "application/json" } });
+    };
+    try {
+      const notice = $("notice"), card = () => document.querySelector(`#needs .ncard[data-sid="${id}"]`);
+      for (let i = 0; i < 40 && !notice.querySelector("[data-dkey]"); i++) await T.sleep(100);
+      T.eq([notice.querySelector("b")?.textContent, notice.querySelector("pre.pcmd")?.textContent, [...notice.querySelectorAll("[data-dkey]")].map((b) => b.textContent)],
+        ["Bash command (unsandboxed)", "tmux ls <b>&amp;", ["1. Yes", "2. No"]], "notice: tool, command as text, options");
+      T.eq([card()?.querySelector("pre.pcmd")?.textContent, [...card().querySelectorAll("[data-nq]")].map((b) => b.textContent)], ["tmux ls <b>&amp;", ["1. Yes", "2. No"]], "card: command and options");
+      notice.querySelector("[data-dkey='1']").click();
+      for (let i = 0; i < 30 && !keys.length; i++) await T.sleep(50);
+      T.eq(keys, [{ sessionId: "disp-id", key: "1" }], "pressed 1 in Switchboard");
+      T.eq(T.sent.length, 0, "nothing typed into the chat");
+      return "ok";
+    } finally { window.fetch = real; }
+  });
   await check("desk: a picker with several questions is answered in its card; the form survives polls; the answer goes to that session", D, async () => {
     const real = window.fetch, posts = [], id = T.node("repo-abc-12-93").s.sessionId;
     const questions = [{ question: "Ship it now?", header: "Ship", options: [{ label: "Yes, ship" }, { label: "Wait for review" }] },

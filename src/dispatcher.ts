@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, statSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { HOME, STATE_DIR, expand, isBlocked, loadConfig, type Config } from "./config.ts";
+import { TRUST_PROMPT, captureScreen, permissionKeys } from "./asks.ts";
 import { listSessions, readTail, type Session } from "./sessions.ts";
 
 /**
@@ -89,7 +90,7 @@ const pocketTmux = (args: string[]) => execFileSync("tmux", ["-L", "pocket", ...
 /** Where to type: the dispatcher's tmux session name, and whether it lives in Pocket's tmux. */
 function tmuxTarget(s: Session | undefined): { name: string; pocket: boolean } | undefined {
   if (s?.tmux) return { name: s.tmux.split(":")[0], pocket: s.tmux.startsWith("pk-") };
-  // Started but not registered yet: usually sitting at the first-run "trust this folder" prompt.
+  // Started but not registered yet: usually sitting at a startup trust prompt (TRUST_PROMPT).
   try {
     const name = readFileSync(POCKET_NAME_FILE, "utf8").trim();
     pocketTmux(["has-session", "-t", `=${name}`]);
@@ -106,10 +107,10 @@ function screen(target: { name: string; pocket: boolean }): string {
   }
 }
 
-/** Vedran pressed "Trust it" on the map: pick "Yes, I trust this folder" (the second option). */
+/** Vedran pressed "Trust it" on the map: pick the second option ("Yes, I trust this folder" / "Yes, add it"). */
 export function acceptTrust(config: Config = loadConfig()) {
   const target = tmuxTarget(listSessions(config).find(isDispatcher));
-  if (!target || !/trust this folder/i.test(screen(target))) throw new Error("No trust prompt showing");
+  if (!target || !TRUST_PROMPT.test(screen(target))) throw new Error("No trust prompt showing");
   execFileSync("tmux", [...(target.pocket ? ["-L", "pocket"] : OWN_TMUX), "send-keys", "-t", `=${target.name}:`, "Down", "Enter"]);
 }
 
@@ -216,10 +217,11 @@ export async function pressKey(sessionId: string, key: string, config: Config = 
   const args = tmuxKeyArgs(key);
   const s = listSessions(config).find((x) => x.sessionId === sessionId);
   if (!s) throw new GoneError("That session isn't running any more");
-  if (isDispatcher(s)) throw new Error("Not for Switchboard itself");
   if (isBlocked(s.cwd, config)) throw new Error("Quick replies are off for this folder (blocked). Answer it in its own terminal.");
   if (!s.tmux) throw new Error(`${s.name} doesn't run in tmux, so it can't be answered from here.`);
   const name = s.tmux.split(":")[0];
+  // Switchboard itself: only an answer to the permission dialog it shows right now (the page's buttons for it).
+  if (isDispatcher(s) && !permissionKeys(captureScreen(s.tmux)).includes(key)) throw refuse("Switchboard isn't showing a permission prompt with that option any more", 409);
   if (POCKET_NAME.test(name) && POCKET_KEYS.has(key) && (await pocketUp(config))) {
     try {
       await pocket(config, `/api/sessions/${encodeURIComponent(name)}/key`, { key });
@@ -269,8 +271,8 @@ export function dispatcherFeed(config: Config = loadConfig()) {
   const sessions = listSessions(config);
   const me = sessions.find(isDispatcher);
   const target = tmuxTarget(me);
-  const feed = { running: !!me || !!target, state: me?.state, needsTrust: false, contextTokens: me?.contextTokens ?? 0, attach: "", chat: [] as ChatLine[], routes: [] as Route[] };
-  if (target && !me) feed.needsTrust = /trust this folder/i.test(screen(target));
+  const feed = { running: !!me || !!target, state: me?.state, sessionId: me?.sessionId, ask: me?.ask, needsTrust: false, contextTokens: me?.contextTokens ?? 0, attach: "", chat: [] as ChatLine[], routes: [] as Route[] };
+  if (target && !me) feed.needsTrust = TRUST_PROMPT.test(screen(target));
   if (target) feed.attach = target.pocket ? `pocket attach ${target.name}` : `sb attach ${target.name}`;
   if (!me?.transcript || !existsSync(me.transcript)) return feed;
 

@@ -48,6 +48,9 @@
   #notice { margin: 10px 16px 0; padding: 10px 12px; border-radius: 8px; background: var(--soft); font-size: 13px; display: none; }
   #notice.show { display: block; }
   #notice button { margin-top: 8px; padding: 6px 12px; border-radius: 6px; border: 0; background: var(--accent); color: #fff; font-weight: 600; }
+  #notice button + button { margin-left: 6px; }
+  /* A permission dialog's command, as Claude Code draws it (notice, cards, popup). */
+  pre.pcmd { margin: 4px 0; padding: 6px 8px; border-radius: 6px; background: var(--bg); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow: auto; }
   #chat { position: relative; }
   .newpill { position: absolute; left: 50%; transform: translateX(-50%); z-index: 4; border: 0; border-radius: 999px; padding: 5px 14px;
     background: var(--accent); color: #fff; font-size: 12.5px; font-weight: 600; box-shadow: 0 4px 14px rgba(0,0,0,.3); }
@@ -1132,6 +1135,8 @@ $("fanout").addEventListener("click", (e) => {
   const row = e.target.closest(".frow"); if (row?.dataset.fsid && nodes.has(row.dataset.fsid)) select(row.dataset.fsid);
 });
 
+// A permission dialog's title, command and question ("Bash command", "npm test", "Do you want to proceed?").
+const permHtml = (ask) => `${ask.tool ? `<b>${esc(ask.tool)}</b>` : ""}${ask.detail ? `<pre class="pcmd">${esc(ask.detail)}</pre>` : ""}${esc(ask.question || "")}`;
 function renderDispatcher(d) {
   const notice = { html: "" };
   $("sdot").className = "sdot " + (d.running ? d.state || "" : "");
@@ -1140,9 +1145,13 @@ function renderDispatcher(d) {
   if (!d.running) {
     notice.html = `The dispatcher isn't running.<br><button onclick="startDispatcher(this)">Start Switchboard</button>`;
   } else if (d.needsTrust) {
-    notice.html = `First run: Claude asks whether to trust <code>~/.switchboard/dispatcher</code> (Switchboard's own folder).<br><button onclick="trust(this)">Trust it</button>`;
+    notice.html = `Claude asks whether to trust Switchboard's own folders (<code>~/.switchboard/dispatcher</code> on first run, <code>~/.switchboard/uploads</code> each start).<br><button onclick="trust(this)">Trust it</button>`;
+  } else if (d.ask?.options?.length) {
+    // Its own permission dialog: answered here with a click (presses the option's number in its terminal).
+    notice.html = `Switchboard asks for permission: ${permHtml(d.ask)}<br>${d.ask.options.map((o) =>
+      `<button type="button" data-dkey="${esc(o.key)}" title="Presses ${esc(o.key)} in its terminal">${esc(o.label)}</button>`).join("")}<div class="dnote" role="status"></div>`;
   } else if (d.state === "needs-you") {
-    notice.html = `The dispatcher is waiting on a permission prompt. Answer it in the terminal: <code>${esc(d.attach)}</code>`;
+    notice.html = `The dispatcher is waiting on a prompt. Answer it in the terminal: <code>${esc(d.attach)}</code>`;
   }
   const box = $("notice");
   if (box.dataset.html !== notice.html) { box.dataset.html = notice.html; box.innerHTML = notice.html; }
@@ -1151,6 +1160,13 @@ function renderDispatcher(d) {
   renderChat(d);
 }
 
+$("notice").addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-dkey]"), d = state.dispatcher; if (!btn || !d?.sessionId) return;
+  const box = $("notice"), note = box.querySelector(".dnote");
+  box.querySelectorAll("[data-dkey]").forEach((b) => (b.disabled = true));
+  try { await post("/api/session/key", { sessionId: d.sessionId, key: btn.dataset.dkey }); if (note) note.textContent = `Sent: pressed ${btn.dataset.dkey}`; }
+  catch (err) { if (note) note.textContent = `Not sent: ${err.message}`; box.querySelectorAll("[data-dkey]").forEach((b) => (b.disabled = false)); }
+});
 async function startDispatcher(btn) { btn.disabled = true; btn.textContent = "Starting…"; try { await post("/api/dispatcher/start"); } catch (e) { alert(e.message); } }
 async function trust(btn) { btn.disabled = true; try { await post("/api/dispatcher/trust"); } catch (e) { alert(e.message); } }
 
@@ -1500,7 +1516,7 @@ function needsTop(s, ask) {
   const here = formable(s, ask) ? `<button type="button" class="go" data-nform>Answer here</button>` : "";
   const open = here ? "Open" : ask.picker && !ask.options.length ? "Answer the form →" : buttons ? "Open" : "Answer →";
   return `${chipHtml(look)} <span class="label">${esc(ago(s.lastActivity))} ago</span>
-    <div class="nq">${esc(clip(q, 260))}</div><div class="nbtns">${buttons}${here}<button type="button"${here ? "" : ` class="go"`} data-nopen>${open}</button></div>`;
+    <div class="nq">${ask.tool || ask.detail ? permHtml(ask) : esc(clip(q, 260))}</div><div class="nbtns">${buttons}${here}<button type="button"${here ? "" : ` class="go"`} data-nopen>${open}</button></div>`;
 }
 $("needs").addEventListener("click", async (e) => {
   const card = e.target.closest(".ncard"), btn = e.target.closest("button"); if (!card || !btn || btn.classList.contains("chip")) return;
@@ -2033,7 +2049,7 @@ document.addEventListener("click", async (e) => {
     } else if (act === "takeover") {
       if (!confirm(`Take over ${who}?\n\nClose it in its original terminal first: two copies writing the same conversation mix it up.\n\nIt's then resumed (claude --resume) in Switchboard's tmux, in ${short(s.cwd)}, and can be typed into from here.`)) return;
       const r = await post("/api/session/takeover", { sessionId: s.sessionId }, 30_000);
-      quickNote(`Taken over: running in tmux as ${r.tmux}. It becomes typeable here in a few seconds.`);
+      quickNote(`Taken over: running in tmux as ${r.tmux}. If Claude asks to trust a folder first, press Trust it on its grey row in the list; then it's typeable here.`);
     }
   } catch (err) { quickNote(`${b.textContent} didn't work: ${err.message}`, true); }
 });
@@ -2078,7 +2094,7 @@ function renderQuick(s) {
   // A question picker: typing a reply would land in the picker, so it's the form (in the chat) or the Terminal tab.
   if (!ask.options.length && ask.picker) { box.innerHTML = `<span class="qlabel">${esc(ask.note || "A question picker is open: answer it in the Terminal tab.")}</span><button type="button" class="other" data-q="term">Terminal tab</button>${mark}`; return; }
   if (!ask.options.length) { box.innerHTML = `<span class="qlabel">${esc(ask.note || "It's asking you something: answer in the reply box.")}</span><button type="button" class="other" data-q="other">Answer…</button>${mark}`; return; }
-  const what = ask.question ? `It asks: ${ask.question}` : ask.kind === "permission" ? "Permission dialog: press" : ask.manual ? "You marked it waiting:" : "Quick reply:";
+  const what = ask.tool || ask.detail ? permHtml(ask) : esc(ask.question ? `It asks: ${ask.question}` : ask.kind === "permission" ? "Permission dialog: press" : ask.manual ? "You marked it waiting:" : "Quick reply:");
   box.innerHTML = `<span class="qlabel">${what}</span>` + ask.options.map((o, i) =>
     `<button type="button" data-q="${i}" title="${o.key ? `Presses ${esc(o.key)} in its terminal` : `Sends “${esc(o.send)}” as your reply`}">${esc(o.label)}</button>`).join("") +
     `<button type="button" class="other" data-q="other" title="Write your own answer">Other…</button>` + mark;
@@ -2485,8 +2501,8 @@ async function poll() {
   firstLoad = false;
   setTimeout(poll, document.hidden ? 5000 : 1500);
 }
-/* Sessions Switchboard started that wait at a startup prompt ("trust this folder", "Allow external CLAUDE.md file
-   imports?", or another dialog): not registered yet, so a grey row; the first two get a button, others say where to answer. */
+/* Sessions Switchboard started or took over that wait at a startup prompt ("trust this folder", "Adding a new directory",
+   "Allow external CLAUDE.md file imports?", or another dialog): not registered yet, so a grey row; the first two get a button, others say where to answer. */
 const TRUST_LABEL = { trust: "Trust it", imports: "Allow imports" };
 function renderTrustWaits(list) {
   const html = list.map((w) => {

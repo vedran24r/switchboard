@@ -17,11 +17,11 @@ const { listSessions } = await import("../src/sessions.ts");
 const { dispatcherFeed, sendByName, sessionChat } = await import("../src/dispatcher.ts");
 const { spawnSession } = await import("../src/spawn.ts");
 const { isBlocked, profileFor, styleFor, loadConfig } = await import("../src/config.ts");
-const { askFromText, askFromScreen, waitingOnYou, askFromQuestion } = await import("../src/asks.ts");
+const { askFromText, askFromScreen, waitingOnYou, askFromQuestion, permissionKeys, TRUST_PROMPT } = await import("../src/asks.ts");
 const { pressKey, sayTo, toolRow, noticeLine, replySession, cleanCommand } = await import("../src/dispatcher.ts");
 const { saveUpload, uploadFile, pruneUploads, uploadDir } = await import("../src/uploads.ts");
 const { rerunLanguage, applyCorrections, toLatin } = await import("../src/voice.ts");
-const { existsSync, writeFileSync, utimesSync, mkdirSync } = await import("node:fs");
+const { existsSync, writeFileSync, utimesSync, mkdirSync, readFileSync } = await import("node:fs");
 
 const config = loadConfig();
 const byName = Object.fromEntries(listSessions(config).map((s) => [s.name, s]));
@@ -186,6 +186,51 @@ test("asks: Claude Code's permission dialog on screen → number keys", () => {
   assert.equal(ask.kind, "permission");
   assert.deepEqual(ask.options.map((o) => o.key), ["1", "2", "3"]);
   assert.equal(askFromScreen("just some output\n1. item"), undefined);
+  assert.deepEqual([ask.tool, ask.detail, ask.question], ["Bash command", "docker compose up -d --build", "Do you want to proceed?"]);
+});
+
+test("asks: a permission dialog's title and command come from between its top rule and the question", () => {
+  const screen = `⏺ Bash(tmux ls)\n${"─".repeat(80)}\n Bash command (unsandboxed)\n\n   tmux -L switchboard ls; \\\n     ps -p 1\n   List tmux sessions\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No, and tell Claude what to do differently (esc)\n\n Esc to cancel`;
+  const ask = askFromScreen(screen)!;
+  assert.deepEqual([ask.tool, ask.detail, ask.question], ["Bash command (unsandboxed)", "tmux -L switchboard ls; \\\n  ps -p 1\nList tmux sessions", "Do you want to proceed?"]);
+  assert.deepEqual(permissionKeys(screen), ["1", "2"]);
+  assert.deepEqual(permissionKeys("plain output"), []);
+  // Claude Code 2.1.334's --add-dir prompt (captured 2026-12-03) and the first-run one both count as trust prompts.
+  assert.ok(TRUST_PROMPT.test(" Adding a new directory:\n /Users/x/.switchboard/uploads\n ❯ No, exit\n   Yes, add it"));
+  assert.ok(TRUST_PROMPT.test("Do you trust this folder?"));
+});
+
+test("dispatcher permission prompt: shown as its ask, answered only with an option on screen", async () => {
+  const dialog = `${"─".repeat(40)}\n Bash command\n   sb ls --json\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n`;
+  await withFakeTmux(async (log) => {
+    await withExtraSession({ configDir: ".claude", name: "Disp", cwd: path.join(fx.state, "dispatcher"), tmux: "pk-claude-disp:@5.%5", status: "waiting" }, async (id) => {
+      const d = listSessions(config).find((s) => s.sessionId === id)!;
+      assert.deepEqual([d.ask?.tool, d.ask?.detail, d.ask?.options.map((o) => o.key)], ["Bash command", "sb ls --json", ["1", "2"]]);
+      await pressKey(id, "1", config);
+      assert.match(log(), /send-keys -t =pk-claude-disp: -l 1$/m);
+      const sent = log();
+      for (const k of ["3", "esc", "enter"]) await assert.rejects(pressKey(id, k, config), (e: any) => e.status === 409, k);
+      assert.equal(log().split("send-keys").length, sent.split("send-keys").length, "nothing else typed into Switchboard");
+    });
+  }, { "pk-claude-disp": dialog });
+});
+
+test("blocked folder: a permission dialog's command stays off the page", async () => {
+  await withFakeTmux(async () => {
+    await withExtraSession({ configDir: ".claude", name: "Secret", cwd: fx.folders.client, tmux: "pk-claude-secret:@6.%6", status: "waiting" }, async (id) => {
+      const s = listSessions(config).find((x) => x.sessionId === id)!;
+      assert.deepEqual([s.ask?.kind, s.ask?.tool, s.ask?.detail, s.askBlocked], ["permission", undefined, undefined, true]);
+    });
+  }, { "pk-claude-secret": " Bash command\n   cat secrets.json\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n" });
+});
+
+test("one session in two processes (a takeover and its original): the tmux one is the row, even when older", async () => {
+  await withExtraSession({ configDir: ".claude", name: "Orig", cwd: fx.folders.a, sessionId: "dup-1111-2222", updatedAt: Date.now() }, async () => {
+    await withExtraSession({ configDir: ".claude", name: "Copy", cwd: fx.folders.a, sessionId: "dup-1111-2222", tmux: "sb-claude-alpha-7:@7.%7", updatedAt: Date.now() - 60_000 }, async () => {
+      const rows = listSessions(config).filter((s) => s.sessionId === "dup-1111-2222");
+      assert.deepEqual(rows.map((r) => [r.name, r.tmux]), [["Copy", "sb-claude-alpha-7:@7.%7"]]);
+    });
+  });
 });
 
 test("asks on sessions: waiting / asking ones get options, blocked folders flagged, dispatcher never", () => {
@@ -200,7 +245,7 @@ test("asks on sessions: waiting / asking ones get options, blocked folders flagg
 test("quick-reply guards: blocked folders, dispatcher, unknown keys", async () => {
   await assert.rejects(sayTo(byName.Client.sessionId, "yes", config, { quick: true }), /Quick replies are off/);
   await assert.rejects(pressKey(byName.Client.sessionId, "1", config), /Quick replies are off/);
-  await assert.rejects(pressKey(byName.Switchboard.sessionId, "1", config), /Not for Switchboard/);
+  await assert.rejects(pressKey(byName.Switchboard.sessionId, "1", config), /doesn't run in tmux/);
   await assert.rejects(sayTo(byName.Switchboard.sessionId, "yes", config), /main chat/);
   await assert.rejects(pressKey(byName.Beta.sessionId, "rm -rf", config), /unknown key/);
   await assert.rejects(pressKey(byName.Waiting.sessionId, "1", config), /doesn't run in tmux/);
@@ -393,12 +438,16 @@ test("quick keys: page names → tmux key names; nothing else is a key", async (
   for (const bad of ["C-c", "Escape", "constructor", "toString", "__proto__", "rm -rf", "", "10", "a"]) assert.throws(() => tmuxKeyArgs(bad), /unknown key/, bad);
 });
 
-/** A fake tmux on PATH that logs its arguments; capture-pane answers for pk-claude-beta only. Never the real server. */
-async function withFakeTmux(fn: (log: () => string) => Promise<void>) {
+/**
+ * A fake tmux on PATH that logs its arguments; capture-pane answers for pk-claude-beta, and for each name in `screens`
+ * with that text. Never the real server.
+ */
+async function withFakeTmux(fn: (log: () => string) => Promise<void>, screens: Record<string, string> = {}) {
   const { chmodSync, readFileSync: read } = await import("node:fs");
   const dir = mkdtempSync(path.join(os.tmpdir(), "sb-tmux-")), bin = path.join(dir, "bin"), log = path.join(dir, "tmux.log");
   mkdirSync(bin); writeFileSync(log, "");
-  writeFileSync(path.join(bin, "tmux"), `#!/bin/sh\necho "$@" >> ${log}\ncase "$*" in\n  *capture-pane*=pk-claude-beta:*) printf '\\033[1;31mred\\033[0m <b>&amp;\\n\\n\\n' ;;\n  *capture-pane*) exit 1 ;;\nesac\n`);
+  const extra = Object.entries(screens).map(([name, text], i) => (writeFileSync(path.join(dir, `screen${i}`), text), `  *capture-pane*=${name}:*) cat ${path.join(dir, `screen${i}`)} ;;\n`)).join("");
+  writeFileSync(path.join(bin, "tmux"), `#!/bin/sh\necho "$@" >> ${log}\ncase "$*" in\n  *capture-pane*=pk-claude-beta:*) printf '\\033[1;31mred\\033[0m <b>&amp;\\n\\n\\n' ;;\n${extra}  *capture-pane*) exit 1 ;;\nesac\n`);
   chmodSync(path.join(bin, "tmux"), 0o755);
   const oldPath = process.env.PATH; process.env.PATH = `${bin}:${oldPath}`;
   try { await fn(() => read(log, "utf8")); } finally { process.env.PATH = oldPath; }
@@ -411,7 +460,7 @@ test("quick keys: pressed in the session's own tmux; guards kept (blocked, dispa
     const lines = log().trim().split("\n");
     assert.deepEqual(lines, ["Up", "Down", "Left", "Right", "Space", "Tab", "BTab", "C-c", "Escape", "Enter", "-l 3", "-l 7"].map((k) => `-L pocket send-keys -t =pk-claude-beta: ${k}`));
     await assert.rejects(pressKey(byName.Client.sessionId, "ctrlc", config), /Quick replies are off/);
-    await assert.rejects(pressKey(byName.Switchboard.sessionId, "esc", config), /Not for Switchboard/);
+    await assert.rejects(pressKey(byName.Switchboard.sessionId, "esc", config), /doesn't run in tmux/);
     await assert.rejects(pressKey(byName.Waiting.sessionId, "stab", config), /doesn't run in tmux/);
     await assert.rejects(pressKey(byName.Beta.sessionId, "C-c", config), /unknown key/);
     await assert.rejects(pressKey("no-such-session", "esc", config), (e: any) => e.gone === true);
@@ -547,11 +596,11 @@ test("running agents: foreground until its result, background until its finish n
 });
 
 /** A live registry entry for one test only (this process's pid, so it counts as alive); removed afterwards. */
-async function withExtraSession(entry: { configDir: string; name: string; cwd: string; tmux?: string; kind?: string }, fn: (id: string) => Promise<void>) {
+async function withExtraSession(entry: { configDir: string; name: string; cwd: string; tmux?: string; kind?: string; status?: string; sessionId?: string; updatedAt?: number }, fn: (id: string) => Promise<void>) {
   const { rmSync } = await import("node:fs");
-  const file = path.join(home, entry.configDir, "sessions", `${entry.name}.json`), sessionId = `${entry.name.toLowerCase()}-1111-2222`;
+  const file = path.join(home, entry.configDir, "sessions", `${entry.name}.json`), sessionId = entry.sessionId ?? `${entry.name.toLowerCase()}-1111-2222`;
   mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify({ pid: process.pid, sessionId, cwd: entry.cwd, kind: entry.kind ?? "interactive", name: entry.name, status: "idle", tmux: entry.tmux, updatedAt: Date.now() }));
+  writeFileSync(file, JSON.stringify({ pid: process.pid, sessionId, cwd: entry.cwd, kind: entry.kind ?? "interactive", name: entry.name, status: entry.status ?? "idle", tmux: entry.tmux, updatedAt: entry.updatedAt ?? Date.now() }));
   try { await fn(sessionId); } finally { rmSync(file, { force: true }); }
 }
 
@@ -696,6 +745,11 @@ test("take over: claude --resume <id> in our tmux, in its folder, with its profi
     assert.match(log(), /^\[--resume\]\n\[compacted-0000-0000\]\n\[--add-dir\]\n\[[^\]]+\/uploads\]\ncfg=$/m, "default profile: no CLAUDE_CONFIG_DIR");
     const cwd = execFileSync("tmux", [...OWN_TMUX, "display-message", "-p", "-t", `=${r.tmux}:`, "#{pane_current_path}"], { encoding: "utf8" }).trim();
     assert.equal(cwd, fx.folders.a, "started in the session's folder");
+    const logged = readFileSync(path.join(fx.state, "spawned.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).at(-1);
+    assert.deepEqual([logged.takeover, logged.attach], ["compacted-0000-0000", `sb attach ${r.tmux}`], "logged, so a trust prompt shows as a Trust it row");
+    assert.throws(() => takeOver(byName.Compacted.sessionId, config), (e: any) => e.status === 409 && /already being taken over/.test(e.message), "no second copy while the first starts");
+    assert.equal(listSessions(config).find((s) => s.name === "Compacted")?.spawnedBy, undefined, "a takeover didn't start it");
+    execFileSync("tmux", [...OWN_TMUX, "kill-session", "-t", `=${r.tmux}:`]);
   });
   await withExtraSession({ configDir: ".claude-game", name: "Loot", cwd: fx.folders.game }, async (id) => {
     await withFakeClaude(async (log) => {

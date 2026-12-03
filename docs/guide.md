@@ -56,8 +56,12 @@ If `localModel` is set in `~/.switchboard/config.json`, a **🦙 Local** button 
 - By hand: `sb spawn --local --cwd ~/Projects/x --name "x" "first task"`. Check the model with `sb local`.
   A spawn is refused, with `startHint`, while the model is down.
 
-In a folder Claude hasn't opened before, the new session first asks "trust this folder?" and isn't in the list yet.
-It shows as a grey ⏳ row at the top of the session list with **Trust it**.
+Until Claude's startup prompt is answered, the new session isn't in the list: "trust this folder?" in a folder
+Claude hasn't opened before, "Adding a new directory: ~/.switchboard/uploads … Yes, add it" for the `--add-dir`
+every Switchboard-started session gets (Claude Code 2.1.33x asks that one every session), or "Allow external CLAUDE.md
+file imports?" in a folder whose CLAUDE.md imports files outside it. It shows as a grey ⏳ row at the top of the session
+list with **Trust it** / **Allow imports** (presses Down, Enter: the second option, "Yes"). Any other startup dialog gets
+a row without a button.
 By hand: `sb attach <sb-… name>` (or `tmux -L pocket attach -t pk-…`) and answer it there.
 
 ## Using the page
@@ -108,7 +112,10 @@ Three columns: the Switchboard chat (drag its right edge to resize), the session
     stays resumable. Only `sb-*` (our tmux) and `pk-*` (Pocket's) sessions. By hand: `tmux -L switchboard kill-session -t <name>`.
   - **Take over:** for a session not in tmux (plain `claude` in a terminal). **Close it in its terminal first**: two copies
     writing one conversation mix it up. It's then resumed in our tmux, in its folder and profile, and can be typed into.
-    By hand: `cd <folder> && sb run --resume <session id>`. Not in `blocked` folders.
+    It usually stops at the uploads trust prompt first: press **Trust it** on its grey row, then the row becomes typeable
+    (while the original still runs, the tmux copy is the row shown). A second Take over of the same session is refused
+    while the first is still starting. By hand: `cd <folder> && sb run --resume <session id>`, or answer the prompt with
+    `tmux -L switchboard attach -t sb-<profile>-<folder>`. Not in `blocked` folders.
 - **Shell and slash commands:** a `!command` or `/command` you send shows as your own 🖥 line with its output folded.
 
 ### Voice
@@ -135,7 +142,10 @@ The page starts `whisper-server` on 127.0.0.1:8791 by itself when it's needed.
 
 ### Questions and quick replies
 A session gets a **?** (and a card in the chat) when it's waiting on you:
-- **Permission dialog** on its screen: the card and the open session show its options, and a click presses that number.
+- **Permission dialog** on its screen: the card and the open session show the tool, the command (as Claude Code draws
+  it) and the options, and a click presses that number. Blocked folders get the options only, never the command.
+  Switchboard's own dialog shows the same way in the notice above its chat; there the page may only press an option that
+  dialog shows right now. By hand: `sb attach switchboard` (or the `attach` command in the status line) and answer it.
 - **Question picker** (AskUserQuestion): the session counts as *needs you* (the ?, the yellow chip, the phone badge) while
   a question is open, and also while a picker is visible on its screen. In the open session or phone sheet the question is a
   yellow card with a **form**: one block per question, a radio button per option (tick boxes for "pick any"), an
@@ -277,7 +287,7 @@ npm run test:browser   # the map in headless Chrome
   tests drive a scripted copy of it; the form itself hasn't answered a live session's picker yet. A new Claude Code that
   draws the picker differently makes it refuse (Terminal tab), not guess.
 - **Read-only sessions:** sessions not in tmux (started with plain `claude`) can be read but not typed into. Use `sb run`,
-  or **Take over** (resumes it with `claude --resume`, not a fork: close the original first). Not tried live yet.
+  or **Take over** (resumes it with `claude --resume`, not a fork: close the original first).
 - **Terminal view:** read-only, and doesn't resize the pane to the phone. Changes shows uncommitted work only (against
   HEAD), not what a branch committed since main.
 - **Detection is a heuristic:** a session that asks in an unusual way may not get the ?. Use **Mark as waiting on me**.

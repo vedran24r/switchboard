@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { HOME, STATE_DIR, expand, isBlocked, loadConfig, type Config } from "./config.ts";
 import { GoneError, isDispatcher, sayTo } from "./dispatcher.ts";
+import { TRUST_PROMPT } from "./asks.ts";
 import { listSessions, type Session } from "./sessions.ts";
 import { spawnSession, startInOwnTmux, type SpawnResult } from "./spawn.ts";
 import { socketFor, uniqueName } from "./tmux.ts";
@@ -133,8 +134,14 @@ export function takeOver(sessionId: string, config: Config = loadConfig()): { tm
   // The profile's config dir from config, else the one its registry entry lives in (<dir>/projects/<slug>/<id>.jsonl).
   const own = path.dirname(path.dirname(path.dirname(s.transcript)));
   const configDir = s.profile in config.configDirs ? expand(config.configDirs[s.profile]) : own === path.join(HOME, ".claude") ? "" : own;
+  // An earlier takeover still starting (usually at a trust prompt): answer that one instead of starting another.
+  const pending = recentSpawns().find((e) => e.takeover === s.sessionId && tmuxAlive(e.tmux));
+  if (pending) throw refuse(`${s.name} is already being taken over in ${pending.tmux}: press Trust it on its grey row, or sb attach ${pending.tmux}.`, 409);
   const tname = uniqueName(s.profile, s.cwd);
   startInOwnTmux(tname, s.cwd, configDir, ["--resume", s.sessionId], [], config);
+  // Logged like a spawn, so a trust prompt it stops at shows as a grey "Trust it" row (waitingForTrust).
+  mkdirSync(STATE_DIR, { recursive: true });
+  appendFileSync(path.join(STATE_DIR, "spawned.jsonl"), JSON.stringify({ name: s.name, backend: "tmux", profile: s.profile, cwd: s.cwd, attach: `sb attach ${tname}`, takeover: s.sessionId, at: Date.now() }) + "\n");
   return { tmux: tname, attach: `sb attach ${tname}` };
 }
 
@@ -146,10 +153,28 @@ export function takeOver(sessionId: string, config: Config = loadConfig()): { tm
  */
 export interface TrustWait { name: string; tmux: string; cwd: string; profile: string; at: number; kind: "trust" | "imports" | "other"; title: string }
 
-const TRUST_PROMPT = /trust this folder/i;
+// TRUST_PROMPT (asks.ts): "trust this folder" and the --add-dir "Adding a new directory" prompt.
 const IMPORTS_PROMPT = /Allow external CLAUDE\.md file imports/i;
 const STARTUP_DIALOG = /Enter to confirm/i;
 const tmuxOf = (attach: unknown) => String(attach ?? "").match(/(?:attach -t|sb attach) (\S+)$/)?.[1];
+const tmuxAlive = (tmux: string) => {
+  try { execFileSync("tmux", [...socketFor(tmux), "has-session", "-t", `=${tmux}:`], { stdio: "ignore" }); return true; } catch { return false; }
+};
+/** spawned.jsonl entries from the last 6 h that ran in our or Pocket's tmux (ENDABLE names), oldest first. */
+type SpawnEntry = Omit<TrustWait, "kind" | "title"> & { takeover?: string };
+function recentSpawns(): SpawnEntry[] {
+  const out: SpawnEntry[] = [];
+  try {
+    for (const line of readFileSync(path.join(STATE_DIR, "spawned.jsonl"), "utf8").split("\n")) {
+      let e: any;
+      try { e = JSON.parse(line); } catch { continue; }
+      const tmux = tmuxOf(e.attach);
+      if (!tmux || !ENDABLE.test(tmux) || !(Date.now() - Number(e.at) < 6 * 3_600_000)) continue;
+      out.push({ name: String(e.name ?? tmux), tmux, cwd: String(e.cwd ?? ""), profile: String(e.profile ?? ""), at: Number(e.at), ...(e.takeover ? { takeover: String(e.takeover) } : {}) });
+    }
+  } catch {}
+  return out;
+}
 const paneText = (tmux: string) => {
   try {
     return execFileSync("tmux", [...socketFor(tmux), "capture-pane", "-p", "-t", `=${tmux}:`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
@@ -170,15 +195,7 @@ export function startupPrompt(text: string): { kind: TrustWait["kind"]; title: s
 export function waitingForTrust(config: Config = loadConfig(), sessions: Session[] = listSessions(config)): TrustWait[] {
   const registered = new Set(sessions.map((s) => s.tmux?.split(":")[0]).filter(Boolean));
   const byTmux = new Map<string, Omit<TrustWait, "kind" | "title">>();
-  try {
-    for (const line of readFileSync(path.join(STATE_DIR, "spawned.jsonl"), "utf8").split("\n")) {
-      let e: any;
-      try { e = JSON.parse(line); } catch { continue; }
-      const tmux = tmuxOf(e.attach);
-      if (!tmux || !ENDABLE.test(tmux) || !(Date.now() - Number(e.at) < 6 * 3_600_000)) continue;
-      byTmux.set(tmux, { name: String(e.name ?? tmux), tmux, cwd: String(e.cwd ?? ""), profile: String(e.profile ?? ""), at: Number(e.at) });
-    }
-  } catch {}
+  for (const { takeover, ...w } of recentSpawns()) byTmux.set(w.tmux, w);
   const out: TrustWait[] = [];
   for (const w of byTmux.values()) {
     if (registered.has(w.tmux) || isBlocked(w.cwd, config)) continue;
@@ -189,8 +206,8 @@ export function waitingForTrust(config: Config = loadConfig(), sessions: Session
 }
 
 /**
- * "Trust it" / "Allow imports" on a waiting session: picks the second option ("Yes, I trust this folder" / "Yes, allow
- * external imports"), like acceptTrust for the dispatcher. Other dialogs are never answered from here.
+ * "Trust it" / "Allow imports" on a waiting session: picks the second option ("Yes, I trust this folder" / "Yes, add it" /
+ * "Yes, allow external imports"), like acceptTrust for the dispatcher. Other dialogs are never answered from here.
  */
 export function trustSession(tmux: string, config: Config = loadConfig()): { trusted: string } {
   const w = waitingForTrust(config).find((x) => x.tmux === tmux);
