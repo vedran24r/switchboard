@@ -169,6 +169,16 @@ This file is for *developing* Switchboard. The dispatcher's own rules are in `di
 - Permission dialogs: `askFromScreen` takes `tool` (title) and `detail` (command) from the lines between the dialog's top
   rule and "Do you want…"; blocked folders drop both. The dispatcher gets permission asks only (`feed.ask`, drawn in
   `#notice`), and `pressKey` on it only accepts a key the dialog on its screen offers now (`permissionKeys`).
+- Auto mode (`src/auto.ts`, armed sessionIds in `~/.switchboard/auto-approve.json`): a `setInterval` in `serve()` (not in
+  tests) runs `autoApproveTick` every 1.5 s — for each armed, live, unblocked tmux session it reads the screen, and if
+  `askFromScreen` is a permission dialog with a plain "Yes" (`approveKey`: never "No", never a "don't ask again"/"always"
+  that would change Claude's settings), it `pressKey`s it, works with no tab open. Pressed once per dialog (`lastApproved`
+  sig = tool+detail+question; cleared when a tick sees no dialog, so an identical command later is approved afresh). Off
+  for blocked folders and the dispatcher; every press is appended to `auto-approve.log`. `/api/state` carries
+  `autoApprove` (live armed ids), `POST /api/session/auto {sessionId,on}` arms it (origin-guarded). Page: ⚡ row mark,
+  a ⚡ Auto on/off toggle in `#p-actions` (its key includes `isAuto`), a confirm on arming, an `autobanner` in the quick
+  replies while a dialog is about to be auto-pressed. This removes the human check on that session on purpose — it's for
+  the local, harmless-but-noisy prompts Vedran would hit Yes on anyway; the log is the trail.
 - The session list is in start order (`Session.startedAt`, the registry's `startedAt`), never re-sorted by state: Vedran
   found rows jumping around mid-use confusing (2026-11-04). Marks and the "Waiting on you" cards show who needs him.
 - The sheet's chips/keys/type bar (`#p-tools`) is behind a "⌨ Keys" toggle (`toolsOpen`, closed on every load; open it covered

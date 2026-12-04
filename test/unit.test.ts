@@ -19,6 +19,7 @@ const { spawnSession } = await import("../src/spawn.ts");
 const { isBlocked, profileFor, styleFor, loadConfig } = await import("../src/config.ts");
 const { askFromText, askFromScreen, waitingOnYou, askFromQuestion, permissionKeys, TRUST_PROMPT } = await import("../src/asks.ts");
 const { pressKey, sayTo, toolRow, noticeLine, replySession, cleanCommand } = await import("../src/dispatcher.ts");
+const { approveKey, setAuto, listAuto, autoApproveTick } = await import("../src/auto.ts");
 const { saveUpload, uploadFile, pruneUploads, uploadDir } = await import("../src/uploads.ts");
 const { rerunLanguage, applyCorrections, toLatin } = await import("../src/voice.ts");
 const { existsSync, writeFileSync, utimesSync, mkdirSync, readFileSync } = await import("node:fs");
@@ -222,6 +223,58 @@ test("blocked folder: a permission dialog's command stays off the page", async (
       assert.deepEqual([s.ask?.kind, s.ask?.tool, s.ask?.detail, s.askBlocked], ["permission", undefined, undefined, true]);
     });
   }, { "pk-claude-secret": " Bash command\n   cat secrets.json\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n" });
+});
+
+test("auto mode: approveKey picks a plain Yes, never No or 'don't ask again', and only on a real permission dialog", () => {
+  const ask = (opts: string[]): any => ({ kind: "permission", options: opts.map((l) => ({ label: l, key: l.match(/^(\d)/)?.[1] })) });
+  assert.deepEqual(approveKey(ask(["1. Yes", "2. No"]))?.key, "1");
+  // The plain Yes, not "Yes, and don't ask again" (that would change Claude's own settings).
+  assert.deepEqual(approveKey(ask(["1. Yes", "2. Yes, and don't ask again for Bash", "3. No"]))?.key, "1");
+  assert.deepEqual(approveKey(ask(["1. Yes, and don't ask again", "2. No"])), undefined, "won't press a 'don't ask again' as the only Yes");
+  assert.deepEqual(approveKey(ask(["1. No", "2. No, tell Claude what to do"])), undefined, "no Yes to press");
+  assert.equal(approveKey({ kind: "question", options: [], picker: true } as any), undefined, "never a question picker");
+  assert.equal(approveKey(undefined), undefined);
+});
+
+test("auto mode: arming is refused for blocked folders, Switchboard, and non-tmux sessions; stale ids are pruned", () => {
+  assert.throws(() => setAuto(byName.Client.sessionId, true, config), (e: any) => e.status === 403, "blocked folder");
+  assert.throws(() => setAuto(byName.Switchboard.sessionId, true, config), (e: any) => e.status === 403, "the dispatcher");
+  assert.throws(() => setAuto(byName.Waiting.sessionId, true, config), (e: any) => e.status === 409, "not in tmux");
+  // A stale id (an ended session) left in the file is pruned by listAuto, not reported as armed.
+  writeFileSync(path.join(fx.state, "auto-approve.json"), JSON.stringify({ "ended-9999-9999": Date.now() }));
+  assert.ok(!listAuto(config).includes("ended-9999-9999"), "a stale id is pruned");
+  writeFileSync(path.join(fx.state, "auto-approve.json"), "{}");
+});
+
+test("auto mode: an armed session's permission dialog is answered Yes once, logged; blocked/unarmed ones are left alone", async () => {
+  const dialog = " Bash command\n   gh pr list\n Do you want to proceed?\n ❯ 1. Yes\n   2. No, tell Claude what to do (esc)\n";
+  await withFakeTmux(async (log) => {
+    await withExtraSession({ configDir: ".claude", name: "Vibe", cwd: fx.folders.a, tmux: "pk-claude-vibe:@8.%8", status: "waiting" }, async (id) => {
+      setAuto(id, true, config);
+      assert.ok(listAuto(config).includes(id));
+      await autoApproveTick(config);
+      assert.match(log(), /send-keys -t =pk-claude-vibe: -l 1$/m, "pressed 1 (Yes)");
+      const pressed = log().split("send-keys").length;
+      await autoApproveTick(config); // same dialog still on screen: pressed once, not again
+      assert.equal(log().split("send-keys").length, pressed, "not pressed twice for the same dialog");
+      const logged = readFileSync(path.join(fx.state, "auto-approve.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).at(-1);
+      assert.deepEqual([logged.sessionId, logged.key, logged.tool], [id, "1", "Bash command"], "the approval is logged");
+      setAuto(id, false, config);
+      await autoApproveTick(config);
+      assert.equal(log().split("send-keys").length, pressed, "nothing pressed once auto mode is off");
+    });
+  }, { "pk-claude-vibe": dialog });
+});
+
+test("auto mode: a dialog with no plain Yes is left for Vedran even when armed", async () => {
+  await withFakeTmux(async (log) => {
+    await withExtraSession({ configDir: ".claude", name: "Careful", cwd: fx.folders.a, tmux: "pk-claude-careful:@9.%9", status: "waiting" }, async (id) => {
+      setAuto(id, true, config);
+      await autoApproveTick(config);
+      assert.ok(!/send-keys -t =pk-claude-careful:/.test(log()), "a 'don't ask again'-only dialog isn't auto-pressed");
+      setAuto(id, false, config);
+    });
+  }, { "pk-claude-careful": " Edit file\n   big change\n Do you want to proceed?\n ❯ 1. Yes, and don't ask again this session\n   2. No\n" });
 });
 
 test("one session in two processes (a takeover and its original): the tmux one is the row, even when older", async () => {

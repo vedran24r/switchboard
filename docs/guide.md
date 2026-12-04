@@ -116,6 +116,14 @@ Three columns: the Switchboard chat (drag its right edge to resize), the session
     (while the original still runs, the tmux copy is the row shown). A second Take over of the same session is refused
     while the first is still starting. By hand: `cd <folder> && sb run --resume <session id>`, or answer the prompt with
     `tmux -L switchboard attach -t sb-<profile>-<folder>`. Not in `blocked` folders.
+  - **⚡ Auto mode:** for a session you'll keep clicking **Yes** on anyway (a local session that asks permission for
+    harmless commands every few minutes). While it's on, Switchboard answers that session's **permission dialogs** with
+    **Yes** for you, without a click — even with no tab open (a loop in the map server does it). It presses a plain
+    "Yes" only: never "No", and never a "don't ask again" that would change Claude's own settings; a dialog with no
+    plain Yes is left for you. It does **not** touch question pickers, trust prompts, or anything but a permission
+    dialog. The armed session shows a ⚡ in the list, and every approval is logged to `~/.switchboard/auto-approve.log`.
+    It's off for `blocked` folders and for Switchboard itself. **This removes the human check on that session**: whatever
+    it asks to run gets a Yes, so arm it only where that's what you want, and turn it off when you're done.
 - **Shell and slash commands:** a `!command` or `/command` you send shows as your own 🖥 line with its output folded.
 
 ### Voice

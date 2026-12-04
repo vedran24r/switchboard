@@ -284,6 +284,9 @@
   .pactions:empty { display: none; }
   .pactions button { border: 1px solid var(--line); background: var(--bg); color: var(--ink); border-radius: 6px; padding: 2px 10px; font-size: 12px; }
   .pactions .danger { color: var(--handoff); border-color: color-mix(in srgb, var(--handoff) 50%, var(--line)); }
+  .pactions .auto.on { background: color-mix(in srgb, var(--needs) 22%, var(--bg)); border-color: var(--needs); color: var(--ink); font-weight: 600; }
+  .nm .am { font-size: 11px; margin-right: 3px; }
+  .quick .autobanner { flex-basis: 100%; font-size: 11.5px; color: var(--needs); margin-bottom: 2px; }
   body.phone .pactions button { padding: 6px 14px; font-size: 14px; }
   .ptools { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
   .ptools:empty { display: none; }
@@ -1936,6 +1939,10 @@ function markSeen(s) { if (s?.lastReplyAt && seenAt[s.sessionId] !== s.lastReply
 function saveSeen() { try { localStorage.setItem("sb-seen", JSON.stringify(seenAt)); } catch {} }
 addEventListener("storage", (e) => { if (e.key === "sb-seen") { try { seenAt = JSON.parse(e.newValue || "{}"); } catch {} } });
 
+// Auto mode: sessionIds the server is answering "Yes" for unattended (state.autoApprove), refreshed each poll.
+let autoSet = new Set();
+const isAuto = (s) => autoSet.has(s.sessionId);
+
 // Last chat seen per session, so a popup shows its conversation at once instead of "Loading…".
 const chatCache = new Map();
 const prefetchChat = (id) => fetch(`/api/session?id=${encodeURIComponent(id)}`).then((r) => r.json()).then((d) => chatCache.set(id, d)).catch(() => {});
@@ -2022,11 +2029,14 @@ function renderPopupInfo() {
 function renderActions(s) {
   const box = $("p-actions"); if (!box) return;
   const t = s.tmux?.split(":")[0] ?? "";
-  const key = JSON.stringify([s.sessionId, t, s.askBlocked, s.kind]);
+  const auto = isAuto(s);
+  const key = JSON.stringify([s.sessionId, t, s.askBlocked, s.kind, auto]);
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   const b = [];
   if (t && !s.askBlocked) b.push(`<button type="button" data-act="rename" title="Types /rename <name> into it">Rename</button>`);
+  // Auto mode: answers this session's permission prompts "Yes" for you, unattended, until you turn it off.
+  if (t && !s.askBlocked) b.push(`<button type="button" class="auto${auto ? " on" : ""}" data-act="auto" title="${auto ? "Stop answering its permission prompts for you" : "Answer its permission prompts (Yes) without you, until turned off"}">⚡ Auto ${auto ? "on" : "off"}</button>`);
   if (!t && !s.askBlocked && s.kind !== "bg") b.push(`<button type="button" data-act="takeover" title="Resume it in Switchboard's tmux so it can be typed into from here">Take over</button>`);
   if (/^(sb|pk)-/.test(t)) b.push(`<button type="button" class="danger" data-act="end" title="Ends it: closes its tmux session">End</button>`);
   box.innerHTML = b.join("");
@@ -2046,6 +2056,13 @@ document.addEventListener("click", async (e) => {
       await post("/api/session/end", { sessionId: s.sessionId });
       quickNote(`Ended ${who}`);
       closePopup();
+    } else if (act === "auto") {
+      const on = !isAuto(s);
+      if (on && !confirm(`Auto mode for ${who}?\n\nSwitchboard will answer its permission prompts with Yes, without you, until you turn it off. It presses a plain "Yes" only — never "No", and never a "don't ask again". Every approval is logged to ~/.switchboard/auto-approve.log.\n\nThis removes the human check on that session: whatever it asks to run gets a Yes.`)) return;
+      await post("/api/session/auto", { sessionId: s.sessionId, on });
+      if (on) autoSet.add(s.sessionId); else autoSet.delete(s.sessionId);
+      $("p-actions").dataset.key = ""; renderActions(s);
+      quickNote(on ? `Auto mode on for ${who}: its permission prompts get Yes.` : `Auto mode off for ${who}.`);
     } else if (act === "takeover") {
       if (!confirm(`Take over ${who}?\n\nClose it in its original terminal first: two copies writing the same conversation mix it up.\n\nIt's then resumed (claude --resume) in Switchboard's tmux, in ${short(s.cwd)}, and can be typed into from here.`)) return;
       const r = await post("/api/session/takeover", { sessionId: s.sessionId }, 30_000);
@@ -2084,18 +2101,20 @@ addEventListener("storage", (e) => {
    (or presses the dialog's number key), the same way as typing it in the reply box. */
 function renderQuick(s) {
   const box = $("p-quick"); if (!box) return;
-  const ask = askOf(s), marked = isMarked(s);
-  const key = JSON.stringify([s.sessionId, ask, s.askBlocked, marked]);
+  const ask = askOf(s), marked = isMarked(s), auto = isAuto(s);
+  const key = JSON.stringify([s.sessionId, ask, s.askBlocked, marked, auto]);
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   const mark = s.ask ? "" : `<button type="button" class="markwait${marked ? " on" : ""}" data-mark="${esc(s.sessionId)}" title="${marked ? "Clear your flag" : "Flag it yourself: shows the ? and Yes / No. Clears when it next replies."}">${marked ? "✓ Waiting on me" : "Mark as waiting on me"}</button>`;
+  // When auto mode is on and it's a permission dialog, the server is about to press Yes: say so above the buttons.
+  const autobanner = auto && ask?.kind === "permission" && !ask.picker ? `<div class="autobanner">⚡ Auto mode is answering this <b>Yes</b>…</div>` : "";
   if (!ask) { box.innerHTML = mark; return; }
   if (s.askBlocked) { box.innerHTML = `<span class="qlabel">It's asking you something. Quick replies are off for this folder: answer it in its own terminal (Details → Open in a terminal).</span>${mark}`; return; }
   // A question picker: typing a reply would land in the picker, so it's the form (in the chat) or the Terminal tab.
   if (!ask.options.length && ask.picker) { box.innerHTML = `<span class="qlabel">${esc(ask.note || "A question picker is open: answer it in the Terminal tab.")}</span><button type="button" class="other" data-q="term">Terminal tab</button>${mark}`; return; }
   if (!ask.options.length) { box.innerHTML = `<span class="qlabel">${esc(ask.note || "It's asking you something: answer in the reply box.")}</span><button type="button" class="other" data-q="other">Answer…</button>${mark}`; return; }
   const what = ask.tool || ask.detail ? permHtml(ask) : esc(ask.question ? `It asks: ${ask.question}` : ask.kind === "permission" ? "Permission dialog: press" : ask.manual ? "You marked it waiting:" : "Quick reply:");
-  box.innerHTML = `<span class="qlabel">${what}</span>` + ask.options.map((o, i) =>
+  box.innerHTML = autobanner + `<span class="qlabel">${what}</span>` + ask.options.map((o, i) =>
     `<button type="button" data-q="${i}" title="${o.key ? `Presses ${esc(o.key)} in its terminal` : `Sends “${esc(o.send)}” as your reply`}">${esc(o.label)}</button>`).join("") +
     `<button type="button" class="other" data-q="other" title="Write your own answer">Other…</button>` + mark;
 }
@@ -2495,6 +2514,7 @@ async function poll() {
   // Each step on its own: one failing part must never stop the page from refreshing.
   try { state = await (await request("/api/state", { cache: "no-store" }, 8000)).json(); setOnline(true); if (firstLoad) retryUnsent(); }
   catch { setOnline(false); $("status").textContent = "no connection to the Mac, retrying…"; setTimeout(poll, 2000); return; }
+  autoSet = new Set(state.autoApprove || []);
   for (const step of [() => updateSessions(state.sessions), () => renderDispatcher(state.dispatcher), () => updateRoutes(state.dispatcher.routes || []), () => updatePulses(state.pulses || []), () => renderTrustWaits(state.trustWaits || []), renderFanout]) {
     try { step(); } catch (e) { console.error(e); }
   }
@@ -2577,7 +2597,7 @@ function renderList(list) {
     const label = s.state === "needs-you" ? "needs you" : s.state, line = (s.doing || "").replace(/\s+/g, " ").trim();
     return `<button type="button" class="srow-s${s.sessionId === selected ? " on" : ""}" data-id="${esc(s.sessionId)}" style="--tint:${esc(s.color || "var(--accent)")}">
       <span class="av" style="background:${esc(s.color)}">${esc(s.icon)}${askOf(s) ? `<span class="q">?</span>` : ""}${isUnread(s) ? `<span class="u"></span>` : ""}</span>
-      <span class="nm" title="${esc(s.name)}">${isLocal(s) ? `<span class="lm" title="Local model: ${esc(s.model)}">🦙</span>` : ""}${esc(s.display || s.name)}<span class="st ${s.state}">${label}</span></span>
+      <span class="nm" title="${esc(s.name)}">${isLocal(s) ? `<span class="lm" title="Local model: ${esc(s.model)}">🦙</span>` : ""}${isAuto(s) ? `<span class="am" title="Auto mode: permission prompts answered Yes without you">⚡</span>` : ""}${esc(s.display || s.name)}<span class="st ${s.state}">${label}</span></span>
       <span class="rt${s.needsHandoff ? " hot" : ""}">${s.agents?.length ? `<span class="ag" title="${esc(agentsTip(s.agents))}">🤖${s.agents.length > 1 ? s.agents.length : ""}</span> ` : ""}${Math.round(s.contextTokens / 1000)}k · ${ago(s.lastActivity)}</span>
       <span class="ln">${esc(line || short(s.cwd))}</span></button>`;
   }).join("") || `<div class="empty">No live sessions.</div>`;
