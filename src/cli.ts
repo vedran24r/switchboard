@@ -68,7 +68,7 @@ async function main(argv: string[]) {
       const cwd = flag("cwd"), name = flag("name"), group = flag("group");
       const li = rest.indexOf("--local"), local = li >= 0 && rest.splice(li, 1).length > 0;
       const prompt = rest.join(" ");
-      if (!cwd || !name || !prompt) throw new Error("usage: sb spawn --cwd DIR --name NAME [--group G] [--local] PROMPT");
+      if (!cwd || !name) throw new Error("usage: sb spawn --cwd DIR --name NAME [--group G] [--local] [PROMPT]");
       const result = await spawnSession({ cwd, name, prompt, group, local });
       return console.log(JSON.stringify(result));
     }

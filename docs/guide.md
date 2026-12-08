@@ -8,7 +8,7 @@ sb up                         # dispatcher + map, opens the browser
 sb map                        # serve only the map (what launchd runs)
 sb ls [--json]                # every live session: state, context (! = hand off), last activity, folder
 sb say "what's waiting on me?"            # type into the dispatcher from a terminal
-sb spawn --cwd ~/Projects/x --name "short name" [--group G] [--local] "first task"   # start a session (guarded; --local = local model)
+sb spawn --cwd ~/Projects/x --name "short name" [--group G] [--local] ["first task"]   # start a session (guarded; --local = local model; no task = starts idle)
 sb local                                                       # is the local model up, which one, its chat page
 sb send "PZ" "check the inventory"        # type into a session by name (profiles in sendProfiles only)
 sb pulse "PZ" "Misc" --kind needs-you     # flash those sessions' rows on the page (needs-you | continue | info)

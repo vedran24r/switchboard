@@ -151,11 +151,15 @@ export function takeOver(sessionId: string, config: Config = loadConfig()): { tm
  * ~/GameProjects importing ~/.claude/vedran.local.md, on a profile that hasn't answered it yet), or any other
  * "Enter to confirm" dialog (kind "other": no button, the row says to answer it in the terminal).
  */
-export interface TrustWait { name: string; tmux: string; cwd: string; profile: string; at: number; kind: "trust" | "imports" | "other"; title: string }
+export interface TrustWait { name: string; tmux: string; cwd: string; profile: string; at: number; kind: "trust" | "imports" | "settings" | "other"; title: string; detail?: string }
 
 // TRUST_PROMPT (asks.ts): "trust this folder" and the --add-dir "Adding a new directory" prompt.
 const IMPORTS_PROMPT = /Allow external CLAUDE\.md file imports/i;
 const STARTUP_DIALOG = /Enter to confirm/i;
+// Claude Code's InvalidSettingsDialog, warning flavour: "❯ 1. Continue / 2. Fix with Claude / 3. Exit and fix manually".
+// Continue = start with the invalid values skipped (they're already ignored). "Settings Error" (files skipped) stays "other".
+const SETTINGS_WARNING = /^\s*Settings Warning\s*$/m;
+const ON_CONTINUE = /❯\s*1\.\s*Continue\s*$/m;
 const tmuxOf = (attach: unknown) => String(attach ?? "").match(/(?:attach -t|sb attach) (\S+)$/)?.[1];
 const tmuxAlive = (tmux: string) => {
   try { execFileSync("tmux", [...socketFor(tmux), "has-session", "-t", `=${tmux}:`], { stdio: "ignore" }); return true; } catch { return false; }
@@ -182,10 +186,16 @@ const paneText = (tmux: string) => {
 };
 /** Which startup prompt a pane shows, if any, and its first line of text (the dialog's title). */
 export function startupPrompt(text: string): { kind: TrustWait["kind"]; title: string } | undefined {
-  const kind = TRUST_PROMPT.test(text) ? "trust" : IMPORTS_PROMPT.test(text) ? "imports" : STARTUP_DIALOG.test(text) ? "other" : undefined;
+  const kind = TRUST_PROMPT.test(text) ? "trust" : IMPORTS_PROMPT.test(text) ? "imports"
+    : SETTINGS_WARNING.test(text) && /Fix with Claude/.test(text) ? "settings" : STARTUP_DIALOG.test(text) ? "other" : undefined;
   if (!kind) return;
-  const title = text.split("\n").map((l) => l.trim()).find((l) => l && !/^[─━-]+$/.test(l)) ?? "";
-  return { kind, title: title.slice(0, 120) };
+  const lines = text.split("\n").map((l) => l.trim()).filter((l) => l && !/^[─━-]+$/.test(l));
+  const title = lines[0] ?? "";
+  if (kind !== "settings") return { kind, title: title.slice(0, 120) };
+  // What's invalid: the lines between the title and the explanation/options, so you can fix the file for good.
+  const end = lines.findIndex((l) => /^(The (values|hooks) listed above|Files with errors|❯|\d+\.)/.test(l));
+  const detail = lines.slice(lines.indexOf(title) + 1, end < 0 ? undefined : end).join(" ").replace(/\s+/g, " ");
+  return { kind, title: title.slice(0, 120), ...(detail ? { detail: detail.slice(0, 300) } : {}) };
 }
 
 /**
@@ -206,13 +216,19 @@ export function waitingForTrust(config: Config = loadConfig(), sessions: Session
 }
 
 /**
- * "Trust it" / "Allow imports" on a waiting session: picks the second option ("Yes, I trust this folder" / "Yes, add it" /
+ * "Trust it" / "Allow imports" / "Continue" (settings warning) on a waiting session: picks the second option ("Yes, I trust this folder" / "Yes, add it" /
  * "Yes, allow external imports"), like acceptTrust for the dispatcher. Other dialogs are never answered from here.
  */
 export function trustSession(tmux: string, config: Config = loadConfig()): { trusted: string } {
   const w = waitingForTrust(config).find((x) => x.tmux === tmux);
   if (!w) throw refuse("No trust prompt showing there any more", 404);
   if (w.kind === "other") throw refuse(`${w.name} waits at a prompt Switchboard doesn't answer ("${w.title}"). Answer it in its terminal: sb attach ${w.tmux}`, 409);
+  if (w.kind === "settings") {
+    // Enter only while the cursor is on "1. Continue" (never "Fix with Claude" or "Exit").
+    if (!ON_CONTINUE.test(paneText(tmux))) throw refuse(`${w.name}'s settings dialog doesn't have "Continue" selected. Answer it in its terminal: sb attach ${w.tmux}`, 409);
+    execFileSync("tmux", [...socketFor(tmux), "send-keys", "-t", `=${tmux}:`, "Enter"]);
+    return { trusted: w.name };
+  }
   execFileSync("tmux", [...socketFor(tmux), "send-keys", "-t", `=${tmux}:`, "Down", "Enter"]);
   return { trusted: w.name };
 }

@@ -1472,7 +1472,8 @@ const HELPERS = () => {
     window.fetch = (u, o) => { if (String(u) === "/api/spawn") { spawns.push(JSON.parse(o.body)); return Promise.resolve(new Response(JSON.stringify(answer.body), { status: answer.status })); } return real(u, o); };
     try {
       $("ns-start").click(); await T.sleep(100);
-      r.emptyPrompt = [spawns.length, /first prompt/.test($("ns-error").textContent)];
+      // The first prompt is optional: an empty one is sent too (the session starts idle).
+      r.emptyPrompt = [spawns.length, spawns[0]?.prompt];
       $("ns-prompt").value = "look at ABC-12 with Mirza"; $("ns-start").click();
       for (let i = 0; i < 30 && !/LIMIT/.test($("ns-error").textContent); i++) await T.sleep(50);
       r.refused = [$("ns-error").textContent, $("newsheet").hidden];
@@ -1490,9 +1491,9 @@ const HELPERS = () => {
     r.serverList = [folders.includes("~/Projects/alpha"), folders.some((f) => /client|dispatcher/.test(f))];
     $("ns-done").textContent = ""; setTab("chat");
     T.eq(r, { full: true, alpha: true, noBlocked: true, recentFirst: true, history: "new", filterFont: "16px", filtered: ["~/Projects/alpha"], form: true,
-      folder: "~/Projects/alpha", placeholder: "alpha", inputFonts: ["16px", "16px"], emptyPrompt: [0, true],
+      folder: "~/Projects/alpha", placeholder: "alpha", inputFonts: ["16px", "16px"], emptyPrompt: [1, ""],
       refused: ["LIMIT: 5 Switchboard sessions are alive (max 5).", false],
-      sent: [[true, "", "look at ABC-12 with Mirza"], [true, "Sam's run", "look at ABC-12 with Mirza"]], after: [true, "list", true, null],
+      sent: [[true, "", ""], [true, "", "look at ABC-12 with Mirza"], [true, "Sam's run", "look at ABC-12 with Mirza"]], after: [true, "list", true, null],
       server: [400, true], serverList: [true, false] }, "new session");
     return "ok";
   });

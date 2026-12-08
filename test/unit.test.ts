@@ -451,7 +451,7 @@ test("AskUserQuestion: a card in the chat with its answer; waiting on you while 
 
 test("typing into Pocket sessions: names Pocket's API rejects (uppercase) go straight to tmux; ended sessions say so", async () => {
   const { createServer } = await import("node:http");
-  const { chmodSync, readFileSync: read } = await import("node:fs");
+  const { chmodSync, readFileSync: read, rmSync } = await import("node:fs");
   const sent: string[] = [];
   // A fake Pocket with the real one's name rule.
   const pocket = createServer((req, res) => {
@@ -496,7 +496,7 @@ test("quick keys: page names → tmux key names; nothing else is a key", async (
  * with that text. Never the real server.
  */
 async function withFakeTmux(fn: (log: () => string) => Promise<void>, screens: Record<string, string> = {}) {
-  const { chmodSync, readFileSync: read } = await import("node:fs");
+  const { chmodSync, readFileSync: read, rmSync } = await import("node:fs");
   const dir = mkdtempSync(path.join(os.tmpdir(), "sb-tmux-")), bin = path.join(dir, "bin"), log = path.join(dir, "tmux.log");
   mkdirSync(bin); writeFileSync(log, "");
   const extra = Object.entries(screens).map(([name, text], i) => (writeFileSync(path.join(dir, `screen${i}`), text), `  *capture-pane*=${name}:*) cat ${path.join(dir, `screen${i}`)} ;;\n`)).join("");
@@ -595,7 +595,7 @@ test("chat survives a screenshot in the transcript: one huge line doesn't push e
 });
 
 test("spawn without Pocket: our own tmux, through a login shell, name sb-<profile>-<folder>, prompt quoted safely", async () => {
-  const { chmodSync, readFileSync: read } = await import("node:fs");
+  const { chmodSync, readFileSync: read, rmSync } = await import("node:fs");
   const { execFileSync } = await import("node:child_process");
   const { OWN_TMUX } = await import("../src/tmux.ts");
   assert.equal(OWN_TMUX[1], TEST_SOCKET, "tests run on their own tmux server");
@@ -614,6 +614,13 @@ test("spawn without Pocket: our own tmux, through a login shell, name sb-<profil
     assert.match(args, /\[-n\]\n\[Try it\]/);
     assert.match(args, /\[--\]\n\[say \$\(whoami\) and 'hi'\]/, "the prompt arrives as written, nothing expanded");
     execFileSync("tmux", [...OWN_TMUX, "has-session", "-t", "=sb-claude-alpha:"]);
+    // No first prompt: it starts idle, with no "--" and nothing after --add-dir's folder.
+    rmSync(log, { force: true });
+    const idle = await spawnSession({ cwd: "~/Projects/alpha", name: "Idle one", prompt: "  " }, { ...config, backend: "tmux" });
+    assert.match(idle.attach, /^sb attach sb-claude-alpha-2$/);
+    for (let i = 0; i < 40 && !existsSync(log); i++) await new Promise((res) => setTimeout(res, 100));
+    const idleArgs = read(log, "utf8");
+    assert.match(idleArgs, /\[-n\]\n\[Idle one\]\n\[--add-dir\]\n\[[^\]]+uploads\]\ncfg=/);
   } finally {
     delete process.env.SWITCHBOARD_CLAUDE_BIN; process.env.SHELL = oldShell;
   }
@@ -659,7 +666,7 @@ async function withExtraSession(entry: { configDir: string; name: string; cwd: s
 
 /** A fake `claude` (SWITCHBOARD_CLAUDE_BIN) that writes its arguments and CLAUDE_CONFIG_DIR to a log, then waits. */
 async function withFakeClaude(fn: (log: () => string) => Promise<void>) {
-  const { chmodSync, readFileSync: read } = await import("node:fs");
+  const { chmodSync, readFileSync: read, rmSync } = await import("node:fs");
   const dir = mkdtempSync(path.join(os.tmpdir(), "sb-claude-")), bin = path.join(dir, "claude"), log = path.join(dir, "claude.log");
   writeFileSync(bin, `#!/bin/sh\nfor a in "$@"; do echo "[$a]"; done > ${log}\necho "cfg=$CLAUDE_CONFIG_DIR" >> ${log}\nsleep 20\n`);
   chmodSync(bin, 0o755);
@@ -691,7 +698,7 @@ test("new session from the page: spawnSession's guards answer (blocked, prompt, 
   const { startFromPage } = await import("../src/actions.ts");
   const refused = (re: RegExp) => (e: any) => e.status === 400 && re.test(e.message);
   await assert.rejects(startFromPage({ cwd: fx.folders.client, prompt: "p" }, config), refused(/BLOCKED/));
-  await assert.rejects(startFromPage({ cwd: fx.folders.a, prompt: "  " }, config), refused(/A prompt is required/));
+  await assert.rejects(startFromPage({ cwd: fx.folders.a, prompt: "  " }, config), refused(/A prompt is required for a claude --bg/));
   await assert.rejects(startFromPage({ cwd: "", prompt: "p" }, config), refused(/Pick a folder/));
   await assert.rejects(startFromPage({ cwd: fx.folders.a, prompt: "p" }, { ...config, maxLiveSpawned: 0 }), refused(/LIMIT/));
   await assert.rejects(startFromPage({ cwd: fx.folders.a, name: "Beta", prompt: "p" }, config), refused(/already called "Beta"/));
@@ -707,7 +714,7 @@ test("new session from the page: spawnSession's guards answer (blocked, prompt, 
 
 test("local model: status from /v1/models; spawn --local runs localModel.command in our own tmux, refused when off or down", async () => {
   const http = await import("node:http");
-  const { chmodSync, readFileSync: read } = await import("node:fs");
+  const { chmodSync, readFileSync: read, rmSync } = await import("node:fs");
   const { localStatus } = await import("../src/local.ts");
   const srv = http.createServer((req, res) => {
     if (req.url === "/locked/v1/models") { res.writeHead(401); res.end(); return; } // llama-server with --api-key
@@ -817,7 +824,7 @@ test("take over: claude --resume <id> in our tmux, in its folder, with its profi
 test("changes: git status of the session's folder, one file's diff (untracked = all new); only listed paths; blocked refused before git", async () => {
   const { sessionChanges, sessionDiff, parseStatus, MAX_DIFF } = await import("../src/changes.ts");
   const { makeRepo } = await import("./fixtures.ts");
-  const { chmodSync, readFileSync: read } = await import("node:fs");
+  const { chmodSync, readFileSync: read, rmSync } = await import("node:fs");
   const { execFileSync } = await import("node:child_process");
   makeRepo(fx.folders.b);
   const ch = sessionChanges(byName.Beta.sessionId, config);
@@ -907,22 +914,44 @@ test("startup prompts: the external-imports dialog (game folders) is listed as i
   assert.deepEqual(startupPrompt(IMPORTS), { kind: "imports", title: "Allow external CLAUDE.md file imports?" });
   assert.equal(startupPrompt("Some new question?\n❯ 1. A\nEnter to confirm · Esc to cancel")?.kind, "other");
   assert.equal(startupPrompt("> working on it"), undefined);
+  // Shape from Claude Code 2.1.316's InvalidSettingsDialog (title, error list, explanation, Select). Not a live capture.
+  const SETTINGS = (title: string, opts: string) => `${"─".repeat(60)}
+  ${title}
+
+  /Users/x/repo/.claude/settings.json
+   └ permissions.allow[3]: "Bash(npm *" is not a valid permission rule
+
+  The values listed above were skipped; the rest of the file is in effect.
+
+${opts}
+
+  Enter to confirm · Esc to cancel`;
+  const WARN = SETTINGS("Settings Warning", "  ❯ 1. Continue\n    2. Fix with Claude\n    3. Exit and fix manually");
+  const w = startupPrompt(WARN);
+  assert.equal(w?.kind, "settings");
+  assert.match(w?.detail ?? "", /settings\.json └ permissions\.allow\[3\]: "Bash\(npm \*" is not a valid permission rule$/);
+  assert.equal(startupPrompt(SETTINGS("Settings Error", "  ❯ 1. Fix with Claude\n    2. Exit and fix manually\n    3. Continue without these settings"))?.kind, "other");
   const log = path.join(fx.state, "spawned.jsonl");
   const before = existsSync(log) ? readFileSync(log, "utf8") : "";
-  const keys = path.join(home, "imports-keys.txt"), keys2 = path.join(home, "other-keys.txt");
+  const keys = path.join(home, "imports-keys.txt"), keys2 = path.join(home, "other-keys.txt"), keys3 = path.join(home, "settings-keys.txt");
   const panes: Record<string, string> = {
     "sb-game-alpha-9": `printf 'Allow external CLAUDE.md file imports?\\nEnter to confirm\\n'; stty -echo; cat > ${keys}`,
     "sb-game-alpha-8": `printf 'Pick a theme\\nEnter to confirm\\n'; stty -echo; cat > ${keys2}`,
+    "sb-game-alpha-7": `printf 'Settings Warning\\nbad rule\\n\\342\\235\\257 1. Continue\\n  2. Fix with Claude\\nEnter to confirm\\n'; stty -echo; cat > ${keys3}`,
   };
   for (const [t, pane] of Object.entries(panes)) execFileSync("tmux", [...OWN_TMUX, "new-session", "-d", "-s", t, "sh", "-c", pane]);
   const at = Date.now();
   appendFileSync(log, [
     { name: "Game new", cwd: fx.folders.a, profile: "game", attach: "sb attach sb-game-alpha-9", at },
     { name: "Odd one", cwd: fx.folders.a, profile: "game", attach: "sb attach sb-game-alpha-8", at },
+    { name: "Bad settings", cwd: fx.folders.a, profile: "game", attach: "sb attach sb-game-alpha-7", at },
   ].map((e) => JSON.stringify(e)).join("\n") + "\n");
   try {
-    await waitFor(() => waitingForTrust(config).length === 2);
-    assert.deepEqual(waitingForTrust(config).map((w) => [w.name, w.kind]).sort(), [["Game new", "imports"], ["Odd one", "other"]]);
+    await waitFor(() => waitingForTrust(config).length === 3);
+    assert.deepEqual(waitingForTrust(config).map((w) => [w.name, w.kind]).sort(), [["Bad settings", "settings"], ["Game new", "imports"], ["Odd one", "other"]]);
+    assert.deepEqual(trustSession("sb-game-alpha-7", config), { trusted: "Bad settings" });
+    await waitFor(() => existsSync(keys3) && readFileSync(keys3, "utf8").length > 0);
+    assert.match(readFileSync(keys3, "utf8"), /^[\r\n]$/, "only Enter (on 1. Continue)");
     assert.throws(() => trustSession("sb-game-alpha-8", config), (e: any) => e.status === 409 && /sb attach sb-game-alpha-8/.test(e.message));
     assert.deepEqual(trustSession("sb-game-alpha-9", config), { trusted: "Game new" });
     await waitFor(() => existsSync(keys) && readFileSync(keys, "utf8").length > 0);
@@ -1158,7 +1187,7 @@ test("picker driving: every flow presses the right keys and checks the screen af
 test("answerPicker: keys go to the session's own tmux pane, checked by capture-pane each step; guards refuse before tmux", async () => {
   const { answerPicker } = await import("../src/picker.ts");
   const { newPicker } = await import("./fake-picker.ts");
-  const { chmodSync, readFileSync: read } = await import("node:fs");
+  const { chmodSync, readFileSync: read, rmSync } = await import("node:fs");
   const dir = mkdtempSync(path.join(os.tmpdir(), "sb-picker-")), bin = path.join(dir, "bin"), file = path.join(dir, "picker.json");
   mkdirSync(bin);
   // A fake tmux that IS the scripted picker (test/fake-picker.ts), showing the fixture's open question.

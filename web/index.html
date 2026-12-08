@@ -587,7 +587,7 @@
     <form id="ns-form" hidden>
       <div class="nsfolder"><span id="ns-folder"></span><button type="button" id="ns-change">Change</button></div>
       <label>Name (optional)<input id="ns-name" maxlength="60" autocomplete="off"></label>
-      <label>First prompt<textarea id="ns-prompt" rows="4" placeholder="What should it do first?"></textarea></label>
+      <label>First prompt (optional)<textarea id="ns-prompt" rows="4" placeholder="What should it do first? Leave empty to start it idle."></textarea></label>
       <label class="nscheck" id="ns-localrow" hidden><input type="checkbox" id="ns-localon"> 🦙 Run on the local model (free, slower, smaller context)</label>
       <div class="nserror" id="ns-error" role="alert"></div>
       <button type="submit" id="ns-start">Start session</button>
@@ -2575,12 +2575,13 @@ async function poll() {
   setTimeout(poll, document.hidden ? 5000 : 1500);
 }
 /* Sessions Switchboard started or took over that wait at a startup prompt ("trust this folder", "Adding a new directory",
-   "Allow external CLAUDE.md file imports?", or another dialog): not registered yet, so a grey row; the first two get a button, others say where to answer. */
-const TRUST_LABEL = { trust: "Trust it", imports: "Allow imports" };
+   "Allow external CLAUDE.md file imports?", "Settings Warning", or another dialog): not registered yet, so a grey row; those get a button, others say where to answer. */
+const TRUST_LABEL = { trust: "Trust it", imports: "Allow imports", settings: "Continue" };
 function renderTrustWaits(list) {
   const html = list.map((w) => {
     const kind = w.kind || "trust", label = TRUST_LABEL[kind];
-    const what = kind === "trust" ? "waits at the trust prompt" : kind === "imports" ? "asks to allow its CLAUDE.md's external imports" : `waits at a prompt: “${esc(w.title || "")}”`;
+    const what = kind === "trust" ? "waits at the trust prompt" : kind === "imports" ? "asks to allow its CLAUDE.md's external imports"
+      : kind === "settings" ? `has invalid settings (skipped if you continue)${w.detail ? `: <span class="twhint">${esc(w.detail)}</span>` : ""}` : `waits at a prompt: “${esc(w.title || "")}”`;
     const act = label ? `<button type="button" class="newbtn" data-trust="${esc(w.tmux)}" data-label="${label}">${label}</button>`
       : `<span class="twhint">answer it in its terminal: <code>sb attach ${esc(w.tmux)}</code></span>`;
     return `<div class="trustwait" data-kind="${kind}" title="${esc(short(w.cwd))}${w.title ? " · " + esc(w.title) : ""}">⏳ <b>${esc(w.name)}</b> ${what} ${act}</div>`;
@@ -2735,7 +2736,6 @@ addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("newsheet").hi
 $("ns-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const prompt = $("ns-prompt").value.trim(), name = $("ns-name").value.trim(), btn = $("ns-start");
-  if (!prompt) { $("ns-error").textContent = "Write the first prompt: it's what the session starts working on."; return; }
   btn.disabled = true; btn.textContent = "Starting…"; $("ns-error").textContent = "";
   try {
     const local = $("ns-localon").checked;

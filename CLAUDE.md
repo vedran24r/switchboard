@@ -39,6 +39,10 @@ fix it first, or say what's failing. Destructive git (force-push, reset --hard, 
   Same rows for "Allow external CLAUDE.md file imports?" (`kind: "imports"`, button "Allow imports" = Down, Enter): a game spawn in
   ~/GameProjects (its CLAUDE.md imports ~/.claude/vedran.local.md) sat there with nothing on the page (2026-11-23). Any other
   "Enter to confirm" dialog → `kind: "other"`, no button, the row says `sb attach <tmux>`. Only spawns from the last 6 h.
+  "Settings Warning" (Claude Code's InvalidSettingsDialog for invalid-but-skipped values, options `❯ 1. Continue / 2. Fix with
+  Claude / 3. Exit`) → `kind: "settings"`, button "Continue" = Enter, only while `❯ 1. Continue` is on screen; the row shows the
+  invalid entries (`detail`) so the settings file can be fixed. "Settings Error" (whole files skipped) stays `other`.
+- The first prompt is optional (＋ New, `sb spawn`): without one claude starts idle. Backend "bg" still needs one.
 - `ListAgents` may not list `game`-profile sessions, so the dispatcher can't message those.
 - The dispatcher's model is set in `dispatcher/settings.json` (`"model": "sonnet"`), because Pocket's start API has no model field.
 - Rebuilding notice/chat HTML on every poll swallows clicks: only touch the DOM when the content changed.

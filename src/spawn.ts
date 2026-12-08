@@ -9,7 +9,8 @@ import { OWN_TMUX, shQuote, uniqueName } from "./tmux.ts";
 export interface SpawnRequest {
   cwd: string;
   name: string;
-  prompt: string;
+  /** Optional: without one the session starts idle, waiting for you to type. */
+  prompt?: string;
   /** Sessions split out of the same dictated message share a group, so the map draws them together. */
   group?: string;
   /** Run it on the local model (config.localModel.command) instead of Claude: always in our own tmux. */
@@ -66,7 +67,8 @@ export function startInOwnTmux(tname: string, cwd: string, configDir: string, ar
 
 export async function spawnSession(req: SpawnRequest, config: Config = loadConfig()): Promise<SpawnResult> {
   const name = req.name.trim().slice(0, 60) || fail("A name is required");
-  const prompt = req.prompt.trim() || fail("A prompt is required");
+  const prompt = (req.prompt ?? "").trim();
+  const tail = prompt ? ["--", prompt] : [];
   let cwd = expand(req.cwd.trim());
   try {
     cwd = realpathSync(cwd);
@@ -92,7 +94,7 @@ export async function spawnSession(req: SpawnRequest, config: Config = loadConfi
     if (!lm.configured) fail("No local model set up: add localModel { command, url } to ~/.switchboard/config.json");
     if (!lm.up) fail(`The local model isn't answering at ${lm.chatUrl} (${lm.error}).${lm.startHint ? ` ${lm.startHint}` : ""}`);
     const tname = uniqueName(profile, cwd);
-    startInOwnTmux(tname, cwd, config.configDirs[profile] ? expand(config.configDirs[profile]) : "", ["-n", name], ["--", prompt], config, config.localModel.command);
+    startInOwnTmux(tname, cwd, config.configDirs[profile] ? expand(config.configDirs[profile]) : "", ["-n", name], tail, config, config.localModel.command);
     const result: SpawnResult = { name, backend: "tmux", profile, cwd, attach: `sb attach ${tname}`, local: true };
     mkdirSync(STATE_DIR, { recursive: true });
     appendFileSync(path.join(STATE_DIR, "spawned.jsonl"), JSON.stringify({ ...result, group: req.group ?? name, at: Date.now() }) + "\n");
@@ -106,16 +108,17 @@ export async function spawnSession(req: SpawnRequest, config: Config = loadConfi
     const res = await fetch(`${config.pocketUrl}/api/sessions`, {
       method: "POST",
       headers: { "content-type": "application/json", cookie: `pocket_key=${key ?? ""}` },
-      body: JSON.stringify({ cwd, profile, name, prompt }),
+      body: JSON.stringify({ cwd, profile, name, ...(prompt ? { prompt } : {}) }),
     });
     const body: any = await res.json().catch(() => ({}));
     if (!res.ok) fail(`Pocket refused: ${body.error ?? res.status}`);
     result = { name, backend: "pocket", profile, cwd, attach: `tmux -L pocket attach -t ${body.name}` };
   } else if (config.backend !== "bg") {
     const tname = uniqueName(profile, cwd);
-    startInOwnTmux(tname, cwd, config.configDirs[profile] ? expand(config.configDirs[profile]) : "", ["-n", name], ["--", prompt], config);
+    startInOwnTmux(tname, cwd, config.configDirs[profile] ? expand(config.configDirs[profile]) : "", ["-n", name], tail, config);
     result = { name, backend: "tmux", profile, cwd, attach: `sb attach ${tname}` };
   } else {
+    if (!prompt) fail("A prompt is required for a claude --bg session (backend \"bg\")");
     const configDir = config.configDirs[profile];
     const env = { ...process.env, ...(configDir ? { CLAUDE_CONFIG_DIR: expand(configDir) } : {}) };
     const run = spawnSync("claude", ["--bg", "-n", name, "--", prompt], { cwd, env, encoding: "utf8", timeout: 60_000 });
