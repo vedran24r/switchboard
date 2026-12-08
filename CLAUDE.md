@@ -5,6 +5,12 @@ Personal preferences load from `~/.claude/vedran.md`.
 This file is for *developing* Switchboard. The dispatcher's own rules are in `dispatcher/CLAUDE.md`
 (`sb up` runs it from `~/.switchboard/dispatcher/`, symlinked, so the two never mix).
 
+## Ship every change at once (standing rule)
+Vedran is the only developer here and wants every change live everywhere right away. No need to ask:
+after a change passes `npm test`, commit on `main` and `git push origin main`, then restart the map
+(`launchctl kickstart -k gui/$UID/ai.switchboard.map`) so the running page has it too. Don't push a red test run;
+fix it first, or say what's failing. Destructive git (force-push, reset --hard, deleting branches) still needs his OK.
+
 ## How it works / how to run
 - `src/sessions.ts`: live sessions from `<config dir>/sessions/<pid>.json` (Claude Code's own registry,
   also used by cross-session messaging) for every `~/.claude*` profile, and context and last ask/reply
@@ -179,6 +185,14 @@ This file is for *developing* Switchboard. The dispatcher's own rules are in `di
   a ⚡ Auto on/off toggle in `#p-actions` (its key includes `isAuto`), a confirm on arming, an `autobanner` in the quick
   replies while a dialog is about to be auto-pressed. This removes the human check on that session on purpose — it's for
   the local, harmless-but-noisy prompts Vedran would hit Yes on anyway; the log is the trail.
+- ↻ Handoff (`src/handoff.ts`, jobs in `~/.switchboard/handoff-jobs.json`, steps in `handoff.log`): types `/handoff`, waits for
+  that turn's `system`/`turn_duration` and the file (the reply's "Handoff written: <path>", else a Write to `*/handoffs/*.md`;
+  must exist and be newer than the press), types `/clear`, then `Read <file> and continue.` `/clear` keeps the pid and tmux
+  pane but gives a NEW sessionId (checked on 2.1.316), so a job follows pid + tmux name, and the page re-selects
+  `newSessionId`. Driven by `handoffTick` in the same 1.5 s interval as auto mode; only from idle, unblocked tmux sessions;
+  anything odd stops it before `/clear`. Real run: ~7 s on Haiku.
+- Async click handlers that redraw `#p-actions` must check `selected` after their await (Auto's redrew Beta's buttons into
+  the next session's sheet).
 - The session list is in start order (`Session.startedAt`, the registry's `startedAt`), never re-sorted by state: Vedran
   found rows jumping around mid-use confusing (2026-11-04). Marks and the "Waiting on you" cards show who needs him.
 - The sheet's chips/keys/type bar (`#p-tools`) is behind a "⌨ Keys" toggle (`toolsOpen`, closed on every load; open it covered

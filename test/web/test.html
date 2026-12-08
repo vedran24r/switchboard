@@ -274,6 +274,8 @@ const HELPERS = () => {
     const r = { labels: [thinkingLabel({ state: "working", doing: "Reading index.html" }, [said, tool]), thinkingLabel({ state: "working", doing: "Let me look" }, [tool, said]),
       thinkingLabel({ state: "working" }, []), thinkingLabel({ state: "idle", doing: "x" }, [tool]), thinkingLabel({ state: "needs-you", doing: "x" }, [tool])] };
     const show = (s, chat) => { n.s = { ...real, ...s }; popup.chat = chat; renderThinking(); };
+    // A poll in the middle would put the real (working) Beta back and show the line: hold session updates meanwhile.
+    const realUpdate = updateSessions; updateSessions = () => {};
     try {
       for (let i = 0; i < 30; i++) log.appendChild(Object.assign(document.createElement("div"), { className: "msg switchboard tfill", textContent: "filler " + i }));
       show({ state: "idle" }, [tool]); await T.sleep(50);
@@ -291,7 +293,7 @@ const HELPERS = () => {
       show({ state: "working", doing: "Reading a.ts" }, [tool]); await T.sleep(80);
       r.staysAtBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 2;
       setView("term"); r.hiddenInTerminal = !el.getClientRects().length; setView("chat");
-    } finally { n.s = real; log.querySelectorAll(".tfill").forEach((x) => x.remove()); select(null); }
+    } finally { updateSessions = realUpdate; n.s = real; log.querySelectorAll(".tfill").forEach((x) => x.remove()); select(null); }
     T.eq(r, { labels: ["Reading index.html…", "Thinking…", "Thinking…", "", ""], idleHidden: true, shown: [true, "$ npm test…", true], below: true,
       notMovedOnShow: 0, goneOnIdle: true, notMovedOnHide: 0, staysAtBottom: true, hiddenInTerminal: true }, "thinking");
     return "ok";
@@ -868,7 +870,7 @@ const HELPERS = () => {
     } finally { window.fetch = real; window.prompt = realPrompt; window.confirm = realConfirm; select(null); }
     const srv = async (p, name) => { const res = await fetch(`/api/session/${p}`, { method: "POST", headers: { "content-type": "application/json", "x-switchboard": "1" }, body: JSON.stringify({ sessionId: T.node(name).s.sessionId, name: "x" }) }); return [res.status, !!(await res.json()).blocked]; };
     r.server = [await srv("takeover", "Client"), await srv("rename", "Client"), await srv("end", "Compacted"), await srv("takeover", "Beta")];
-    T.eq(r, { beta: ["Rename", "⚡ Auto off", "End"], compacted: ["Take over"], client: ["End"], renamed: ["Typed /rename Sam's run", false], endDeclined: [1, true], takeDeclined: 1, // 1 = the rename only
+    T.eq(r, { beta: ["Rename", "⚡ Auto off", "↻ Handoff", "End"], compacted: ["Take over"], client: ["End"], renamed: ["Typed /rename Sam's run", false], endDeclined: [1, true], takeDeclined: 1, // 1 = the rename only
       warns: [false, true], taken: true, ended: null, posts: [["rename", true, "Sam's run"], ["takeover", true, null], ["end", true, null]],
       server: [[403, true], [403, true], [409, false], [409, false]] }, "actions");
     return "ok";
@@ -1094,6 +1096,39 @@ const HELPERS = () => {
       btn().click(); // turning off needs no confirm
       for (let i = 0; i < 30 && posts.length < 2; i++) await T.sleep(50);
       T.eq(posts[1], { sessionId: id, on: false }, "clicking again posts on=false");
+      return "ok";
+    } finally { window.fetch = real; window.confirm = realConfirm; select(null); }
+  });
+  await check("desk: Handoff posts, shows each step, and keeps the session open under its new id after /clear", D, async () => {
+    const real = window.fetch, realConfirm = window.confirm, posts = [], id = T.node("Zomb").s.sessionId, fresh = "zomb-fresh-0000";
+    let job = null, cleared = false;
+    window.confirm = () => true;
+    window.fetch = async (u, o) => {
+      if (String(u) === "/api/session/handoff") { const b = JSON.parse(o.body); posts.push(b); job = { sessionId: b.sessionId, name: "Zomb", step: "writing", startedAt: Date.now() }; return new Response(JSON.stringify(job), { headers: { "content-type": "application/json" } }); }
+      const res = await real(u, o);
+      if (!String(u).startsWith("/api/state")) return res;
+      const d = await res.json(); d.handoffs = job ? [job] : [];
+      if (cleared) d.sessions = d.sessions.map((s) => s.sessionId === id ? { ...s, sessionId: fresh } : s);
+      return new Response(JSON.stringify(d), { headers: { "content-type": "application/json" } });
+    };
+    try {
+      select(id); await T.sleep(100);
+      const btn = () => $("p-actions").querySelector('[data-act="handoff"]'), status = () => $("p-actions").querySelector(".hostatus")?.textContent || "";
+      for (let i = 0; i < 40 && !btn(); i++) await T.sleep(100);
+      T.assert(btn() && !btn().disabled, "an idle tmux session offers Handoff");
+      btn().click();
+      for (let i = 0; i < 30 && !posts.length; i++) await T.sleep(50);
+      T.eq(posts, [{ sessionId: id }], "posts the session");
+      for (let i = 0; i < 40 && !/Writing/.test(status()); i++) await T.sleep(100);
+      T.assert(/Writing the handoff/.test(status()) && btn().disabled, "shows the step, button off while it runs: " + status());
+      job = { ...job, step: "clearing", file: "/h/.claude/handoffs/zomb.md" };
+      for (let i = 0; i < 40 && !/clearing/.test(status()); i++) await T.sleep(100);
+      T.assert(/clearing/.test(status()), "clearing step: " + status());
+      job = { ...job, step: "done", newSessionId: fresh }; cleared = true;
+      for (let i = 0; i < 60 && selected !== fresh; i++) await T.sleep(100);
+      T.eq(selected, fresh, "still open, under the new id");
+      for (let i = 0; i < 40 && !/Handed off/.test(status()); i++) await T.sleep(100);
+      T.assert(/Handed off.*zomb\.md/.test(status()), "done line names the file: " + status());
       return "ok";
     } finally { window.fetch = real; window.confirm = realConfirm; select(null); }
   });

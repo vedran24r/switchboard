@@ -1,0 +1,172 @@
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { STATE_DIR, isBlocked, loadConfig, type Config } from "./config.ts";
+import { GoneError, isDispatcher, sayTo } from "./dispatcher.ts";
+import { listSessions, type Session } from "./sessions.ts";
+
+/**
+ * One-button handoff: types `/handoff` into a session, waits for that turn to end and finds the handoff file it wrote,
+ * types `/clear`, waits for the fresh conversation (same process, new sessionId), then types
+ * `Read <file> and continue.` Driven by a server interval (serve()), like auto mode, so it finishes with no tab open.
+ *
+ * A job follows the session by pid + tmux name, because /clear gives it a new sessionId. Jobs live in
+ * `handoff-jobs.json` (a server restart picks them up again); every step is appended to `handoff.log`.
+ */
+
+export type Step = "writing" | "clearing" | "done" | "failed";
+export interface HandoffJob {
+  /** The sessionId it started on (the page's key); `newSessionId` is the one after /clear. */
+  sessionId: string;
+  newSessionId?: string;
+  pid: number;
+  tmux: string;
+  name: string;
+  transcript: string;
+  /** Transcript size when /handoff was typed: only what comes after it is read. */
+  offset: number;
+  startedAt: number;
+  step: Step;
+  stepAt: number;
+  file?: string;
+  error?: string;
+}
+
+const FILE = () => path.join(STATE_DIR, "handoff-jobs.json");
+const LOG = () => path.join(STATE_DIR, "handoff.log");
+const refuse = (message: string, status: number, extra: Record<string, unknown> = {}) => Object.assign(new Error(message), { status, ...extra });
+
+/** How long each wait may take before the job gives up and says what to do by hand. */
+export const LIMITS = { pickup: 60_000, writing: 20 * 60_000, clearing: 45_000, keepFinished: 10 * 60_000 };
+
+function load(): HandoffJob[] {
+  try { const d = JSON.parse(readFileSync(FILE(), "utf8")); return Array.isArray(d) ? d : []; } catch { return []; }
+}
+function save(jobs: HandoffJob[]) {
+  try { mkdirSync(STATE_DIR, { recursive: true }); writeFileSync(FILE(), JSON.stringify(jobs)); } catch {}
+}
+function log(job: HandoffJob, what: string) {
+  try { mkdirSync(STATE_DIR, { recursive: true }); appendFileSync(LOG(), JSON.stringify({ at: Date.now(), sessionId: job.sessionId, name: job.name, step: job.step, file: job.file, what }) + "\n"); } catch {}
+}
+
+const tmuxName = (s: Session) => s.tmux?.split(":")[0] ?? "";
+const active = (j: HandoffJob) => j.step === "writing" || j.step === "clearing";
+
+/** Jobs to show on the page: running ones, and finished ones for a few minutes (so the result can be read). */
+export function listHandoffs(): HandoffJob[] {
+  const jobs = load(), now = Date.now();
+  const keep = jobs.filter((j) => active(j) || now - j.stepAt < LIMITS.keepFinished);
+  if (keep.length !== jobs.length) save(keep);
+  return keep;
+}
+
+/**
+ * The Handoff button. Only for a session that's idle in tmux (a busy one would queue /handoff mid-turn, and one waiting
+ * on Vedran needs its answer first), never a blocked folder or Switchboard itself, and one job per session at a time.
+ */
+export async function startHandoff(sessionId: string, config: Config = loadConfig()): Promise<HandoffJob> {
+  const s = listSessions(config).find((x) => x.sessionId === sessionId);
+  if (!s) throw new GoneError("That session isn't running any more");
+  if (isDispatcher(s)) throw refuse("Not for Switchboard itself.", 403);
+  if (isBlocked(s.cwd, config)) throw refuse("Handoff is off for this folder (blocked): it types into the session. Run /handoff in its own terminal.", 403, { blocked: true });
+  if (!s.tmux) throw refuse(`${s.name} doesn't run in tmux, so it can't be handed off from here. Take it over first.`, 409);
+  if (s.state === "working") throw refuse(`${s.name} is working. Hand it off when it's done.`, 409);
+  if (s.state === "needs-you") throw refuse(`${s.name} is waiting on you. Answer it first, then hand it off.`, 409);
+  const jobs = listHandoffs();
+  if (jobs.some((j) => active(j) && j.pid === s.pid && j.tmux === tmuxName(s))) throw refuse(`${s.name} is already being handed off.`, 409);
+  let offset = 0;
+  try { offset = statSync(s.transcript).size; } catch {}
+  const now = Date.now();
+  const job: HandoffJob = { sessionId, pid: s.pid, tmux: tmuxName(s), name: s.name, transcript: s.transcript, offset, startedAt: now, step: "writing", stepAt: now };
+  await sayTo(sessionId, "/handoff", config);
+  save([...jobs.filter((j) => j.sessionId !== sessionId), job]);
+  log(job, "typed /handoff");
+  return job;
+}
+
+/** What the transcript says since /handoff was typed: did it start, did its turn end, which file did it write. */
+export function readHandoffTurn(transcript: string, offset: number): { begun: boolean; ended: boolean; file?: string } {
+  let text = "";
+  try {
+    const fd = openSync(transcript, "r");
+    try {
+      const size = statSync(transcript).size, len = Math.min(Math.max(0, size - offset), 32 * 1024 * 1024);
+      const buf = Buffer.alloc(len);
+      readSync(fd, buf, 0, len, size - len);
+      text = buf.toString("utf8");
+    } finally { closeSync(fd); }
+  } catch { return { begun: false, ended: false }; }
+  let begun = false, ended = false, said: string | undefined, wrote: string | undefined;
+  for (const line of text.split("\n")) {
+    let e: any;
+    try { e = JSON.parse(line); } catch { continue; }
+    if (e.isSidechain) continue;
+    const content = e.message?.content;
+    if (e.type === "user" && typeof content === "string" && content.includes("<command-name>/handoff</command-name>")) { begun = true; ended = false; continue; }
+    if (!begun) continue;
+    // Claude Code writes one of these when a turn is over (a finished reply, or an interrupted one).
+    if (e.type === "system" && (e.subtype === "turn_duration" || e.subtype === "stop_hook_summary")) ended = true;
+    if (e.type === "assistant" && Array.isArray(content)) {
+      for (const b of content) {
+        if (b.type === "text") said = String(b.text).match(/Handoff written:\s*`?([^\s`]+\.md)`?/)?.[1] ?? said;
+        if (b.type === "tool_use" && (b.name === "Write" || b.name === "Edit") && /\/_?handoffs\/[^/]+\.md$/.test(b.input?.file_path ?? "")) wrote = b.input.file_path;
+      }
+    }
+  }
+  return { begun, ended, file: said ?? wrote };
+}
+
+/** The session a job follows: same process and tmux pane (its sessionId changes on /clear). */
+const follow = (job: HandoffJob, sessions: Session[]) => sessions.find((s) => s.pid === job.pid && tmuxName(s) === job.tmux);
+
+/**
+ * One pass over the running jobs. Each moves at most one step: writing → (turn over, file on disk) type /clear →
+ * clearing → (new sessionId on the same process, idle) type "Read <file> and continue." → done. Anything unexpected
+ * stops the job as failed with what to do by hand; nothing is retried blindly.
+ */
+export async function handoffTick(config: Config = loadConfig()): Promise<void> {
+  const jobs = load();
+  if (!jobs.some(active)) return;
+  const sessions = listSessions(config), now = Date.now();
+  let changed = false;
+  const fail = (job: HandoffJob, error: string) => { job.step = "failed"; job.error = error; job.stepAt = now; changed = true; log(job, error); };
+  for (const job of jobs) {
+    if (!active(job)) continue;
+    try {
+      const s = follow(job, sessions);
+      if (!s) { fail(job, `${job.name} isn't running any more.`); continue; }
+      if (job.step === "writing") {
+        const turn = readHandoffTurn(job.transcript, job.offset);
+        if (!turn.begun) {
+          if (now - job.startedAt > LIMITS.pickup) fail(job, `${job.name} didn't pick up /handoff. Is the handoff skill on its profile?`);
+          continue;
+        }
+        if (!turn.ended || s.state === "working") {
+          if (now - job.startedAt > LIMITS.writing) fail(job, `${job.name} is still on /handoff after 20 minutes. Nothing was cleared.`);
+          continue;
+        }
+        if (s.state === "needs-you") continue; // it asked something at the end: wait for Vedran
+        if (!turn.file) { fail(job, `${job.name} finished /handoff without naming a handoff file. Nothing was cleared.`); continue; }
+        if (!existsSync(turn.file) || statSync(turn.file).mtimeMs < job.startedAt - 5_000) { fail(job, `The handoff file isn't there (${turn.file}). Nothing was cleared.`); continue; }
+        job.file = turn.file;
+        await sayTo(s.sessionId, "/clear", config);
+        job.step = "clearing"; job.stepAt = now; changed = true;
+        log(job, "typed /clear");
+      } else if (job.step === "clearing") {
+        if (s.sessionId !== job.sessionId && s.state !== "working") {
+          await sayTo(s.sessionId, `Read ${job.file} and continue.`, config);
+          job.newSessionId = s.sessionId; job.step = "done"; job.stepAt = now; changed = true;
+          log(job, "typed Read … and continue");
+        } else if (now - job.stepAt > LIMITS.clearing) {
+          fail(job, `/clear didn't start a fresh conversation. The handoff is in ${job.file}: run /clear, then "Read ${job.file} and continue."`);
+        }
+      }
+    } catch (error: any) {
+      fail(job, `${error?.message ?? error}${job.file ? ` The handoff is in ${job.file}.` : ""}`);
+    }
+  }
+  // Merge into what's on disk now: a job started while this pass ran must not be lost.
+  if (changed) {
+    const byKey = new Map(jobs.map((j) => [`${j.sessionId}@${j.startedAt}`, j]));
+    save(load().map((j) => byKey.get(`${j.sessionId}@${j.startedAt}`) ?? j));
+  }
+}

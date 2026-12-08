@@ -6,6 +6,7 @@ import { endSession, listFolders, renameSession, startFromPage, takeOver, trustS
 import { sessionChanges, sessionDiff } from "./changes.ts";
 import { loadConfig } from "./config.ts";
 import { autoApproveTick, listAuto, setAuto } from "./auto.ts";
+import { handoffTick, listHandoffs, startHandoff } from "./handoff.ts";
 import { acceptTrust, dispatcherFeed, isDispatcher, pressKey, say, sayTo, sessionChat, sessionScreen, startDispatcher } from "./dispatcher.ts";
 import { localStatus } from "./local.ts";
 import { listSessions } from "./sessions.ts";
@@ -119,6 +120,11 @@ export function serve(port = loadConfig().port) {
           if (!req.headers.origin) return json(403, { error: "only from the map page" });
           return json(200, setAuto(String(body.sessionId ?? ""), !!body.on));
         }
+        // One-button handoff: /handoff, then /clear, then "Read <file> and continue." (handoff.ts guards and drives it).
+        if (url.pathname === "/api/session/handoff") {
+          if (!req.headers.origin) return json(403, { error: "only from the map page" });
+          return json(200, await startHandoff(String(body.sessionId ?? "")));
+        }
         // Starting a session from "＋ New": only from the map page too (the dispatcher's shell has `sb spawn`).
         if (url.pathname === "/api/spawn") {
           if (!req.headers.origin) return json(403, { error: "only from the map page" });
@@ -168,6 +174,7 @@ export function serve(port = loadConfig().port) {
           handoffTokens: config.handoffTokens,
           sessions: sessions.filter((s) => !isDispatcher(s)),
           autoApprove: listAuto(config, sessions),
+          handoffs: listHandoffs().map(({ sessionId, newSessionId, name, step, file, error, startedAt }) => ({ sessionId, newSessionId, name, step, file, error, startedAt })),
           trustWaits: waitingForTrust(config, sessions),
           dispatcher: dispatcherFeed(config),
           pulses: pulses.filter((p) => Date.now() - p.at < 120_000),
@@ -199,7 +206,7 @@ export function serve(port = loadConfig().port) {
   // tests (they drive /api/session/auto and the fixtures directly). One pass at a time, so a slow tmux can't pile up.
   if (process.env.SWITCHBOARD_TEST !== "1") {
     let running = false;
-    setInterval(async () => { if (running) return; running = true; try { await autoApproveTick(); } catch {} finally { running = false; } }, 1500).unref();
+    setInterval(async () => { if (running) return; running = true; try { await autoApproveTick(); } catch {} try { await handoffTick(); } catch {} finally { running = false; } }, 1500).unref();
   }
   return server;
 }

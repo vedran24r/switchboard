@@ -1204,3 +1204,85 @@ test("waiting on you: an open AskUserQuestion marks the session needs-you even w
     });
   } finally { const { rmSync } = await import("node:fs"); rmSync(transcript, { force: true }); }
 });
+
+test("handoff: guards (blocked, busy, not in tmux, Switchboard) refuse before anything is typed", async () => {
+  const { startHandoff } = await import("../src/handoff.ts");
+  await withFakeTmux(async (log) => {
+    await assert.rejects(startHandoff(byName.Client.sessionId, config), (e: any) => e.status === 403 && e.blocked === true);
+    await assert.rejects(startHandoff(byName.Beta.sessionId, config), (e: any) => e.status === 409 && /working/.test(e.message));
+    await assert.rejects(startHandoff(byName.Waiting.sessionId, config), (e: any) => e.status === 409);
+    await assert.rejects(startHandoff(byName.Switchboard.sessionId, config), (e: any) => e.status === 403);
+    await assert.rejects(startHandoff("no-such-session", config), (e: any) => e.gone === true);
+    assert.doesNotMatch(log(), /send-keys/, "nothing typed");
+  });
+});
+
+test("handoff: /handoff → (turn over, file on disk) /clear → (new sessionId, same process) Read <file> and continue", async () => {
+  const { startHandoff, handoffTick, listHandoffs, readHandoffTurn } = await import("../src/handoff.ts");
+  const { appendFileSync, rmSync } = await import("node:fs");
+  const slug = fx.folders.a.replace(/[^a-zA-Z0-9]/g, "-"), dir = path.join(home, ".claude", "projects", slug);
+  const transcript = path.join(dir, "handy-1111-2222.jsonl"), note = path.join(home, ".claude", "handoffs", "alpha-handy.md");
+  const at = (ms = Date.now()) => new Date(ms).toISOString();
+  const add = (...entries: any[]) => appendFileSync(transcript, entries.map((e) => JSON.stringify(e)).join("\n") + "\n");
+  writeFileSync(transcript, "");
+  // An older handoff in the same transcript (before this button press) must not count.
+  add({ type: "user", timestamp: at(Date.now() - 60_000), message: { role: "user", content: "<command-name>/handoff</command-name>" } },
+    { type: "assistant", timestamp: at(Date.now() - 59_000), message: { content: [{ type: "text", text: "Handoff written: /old/handoffs/old.md" }] } },
+    { type: "system", subtype: "turn_duration", timestamp: at(Date.now() - 59_000) });
+  const typed = (log: string) => [...log.matchAll(/send-keys -t =pk-claude-handy: -l -- (.+)$/gm)].map((m) => m[1]);
+  try {
+    await withFakeTmux(async (log) => {
+      await withExtraSession({ configDir: ".claude", name: "Handy", cwd: fx.folders.a, tmux: "pk-claude-handy:@7.%7", status: "idle" }, async (id) => {
+        const job = await startHandoff(id, config);
+        assert.deepEqual(typed(log()), ["/handoff"]);
+        await assert.rejects(startHandoff(id, config), /already being handed off/);
+        await handoffTick(config);
+        assert.equal(listHandoffs().find((j) => j.sessionId === id)?.step, "writing", "not picked up yet: waits");
+        // The skill's turn: the command line, a Write to the handoffs folder, its closing line, the end-of-turn marker.
+        mkdirSync(path.dirname(note), { recursive: true }); writeFileSync(note, "# handoff\n");
+        add({ type: "user", timestamp: at(), message: { role: "user", content: "<command-message>handoff</command-message>\n<command-name>/handoff</command-name>\n<command-args></command-args>" } },
+          { type: "assistant", timestamp: at(), message: { content: [{ type: "tool_use", id: "w1", name: "Write", input: { file_path: note, content: "x" } }] } });
+        assert.deepEqual(readHandoffTurn(transcript, job.offset), { begun: true, ended: false, file: note }, "mid-turn: not over yet");
+        await handoffTick(config);
+        assert.deepEqual(typed(log()), ["/handoff"], "no /clear while the turn is still going");
+        add({ type: "assistant", timestamp: at(), message: { content: [{ type: "text", text: `Handoff written: ${note}\n\nRun /clear, then: Read ${note} and continue.` }] } },
+          { type: "system", subtype: "turn_duration", timestamp: at() });
+        await handoffTick(config);
+        assert.deepEqual(typed(log()), ["/handoff", "/clear"]);
+        await handoffTick(config);
+        assert.deepEqual(typed(log()), ["/handoff", "/clear"], "waits for the fresh conversation; /clear typed once");
+        // /clear: same process and pane, new sessionId.
+        writeFileSync(path.join(home, ".claude", "sessions", "Handy.json"), JSON.stringify({ pid: process.pid, sessionId: "handy-3333-4444", cwd: fx.folders.a, kind: "interactive", name: "Handy", status: "idle", tmux: "pk-claude-handy:@7.%7", updatedAt: Date.now() }));
+        await handoffTick(config);
+        assert.deepEqual(typed(log()), ["/handoff", "/clear", `Read ${note} and continue.`]);
+        const done = listHandoffs().find((j) => j.sessionId === id)!;
+        assert.deepEqual([done.step, done.newSessionId, done.file], ["done", "handy-3333-4444", note]);
+      });
+    });
+  } finally { rmSync(transcript, { force: true }); rmSync(note, { force: true }); }
+});
+
+test("handoff: a turn that ends without a handoff file stops the job; nothing is cleared", async () => {
+  const { startHandoff, handoffTick, listHandoffs } = await import("../src/handoff.ts");
+  const { appendFileSync, rmSync } = await import("node:fs");
+  const slug = fx.folders.a.replace(/[^a-zA-Z0-9]/g, "-");
+  const transcript = path.join(home, ".claude", "projects", slug, "nofile-1111-2222.jsonl");
+  writeFileSync(transcript, "");
+  try {
+    await withFakeTmux(async (log) => {
+      await withExtraSession({ configDir: ".claude", name: "Nofile", cwd: fx.folders.a, tmux: "pk-claude-nofile:@6.%6", status: "idle" }, async (id) => {
+        await startHandoff(id, config);
+        appendFileSync(transcript, [
+          { type: "user", message: { content: "<command-name>/handoff</command-name>" } },
+          { type: "assistant", message: { content: [{ type: "text", text: "I couldn't decide where to put it." }] } },
+          { type: "system", subtype: "turn_duration" },
+        ].map((e) => JSON.stringify(e)).join("\n") + "\n");
+        await handoffTick(config);
+        const job = listHandoffs().find((j) => j.sessionId === id)!;
+        assert.equal(job.step, "failed");
+        assert.match(job.error!, /without naming a handoff file/);
+        assert.doesNotMatch(log(), /\/clear/);
+      });
+    });
+  } finally { rmSync(transcript, { force: true }); }
+});
