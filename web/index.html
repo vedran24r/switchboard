@@ -400,7 +400,7 @@
   body.phone .phead .pactions { margin: 0; gap: 4px; flex-wrap: nowrap; }
   body.phone .phead .pactions button { padding: 4px 10px; font-size: 13px; }
   body.phone .phead .pactions:has(.hostatus) { flex-wrap: wrap; }
-  body.phone .pactions [data-act="handoff"] .lbl { display: none; }
+  body.phone .pactions [data-act="handoff"] .lbl, body.phone .pactions [data-act="autohandoff"] .lbl { display: none; }
   body.phone aside .phead #p-meta { order: 5; flex: 1 1 calc(100% - 90px); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   body.phone .phead #p-details { order: 6; margin: 0; position: relative; }
   body.phone .phead #p-details summary { padding: 4px 2px; }
@@ -1951,7 +1951,7 @@ addEventListener("storage", (e) => { if (e.key === "sb-seen") { try { seenAt = J
 let autoSet = new Set();
 const isAuto = (s) => autoSet.has(s.sessionId);
 // One-button handoffs (state.handoffs): by the sessionId they started on and the fresh one after /clear.
-let handoffJobs = new Map();
+let handoffJobs = new Map(), autoHandoffSet = new Set();
 const handoffOf = (s) => handoffJobs.get(s.sessionId);
 function setHandoffs(list) {
   handoffJobs = new Map();
@@ -2062,8 +2062,8 @@ function renderPopupInfo() {
 function renderActions(s) {
   const box = $("p-actions"); if (!box) return;
   const t = s.tmux?.split(":")[0] ?? "";
-  const auto = isAuto(s), ho = handoffOf(s);
-  const key = JSON.stringify([s.sessionId, t, s.askBlocked, s.kind, auto, ho?.step, ho?.error, s.state]);
+  const auto = isAuto(s), ho = handoffOf(s), autoHo = autoHandoffSet.has(s.sessionId);
+  const key = JSON.stringify([s.sessionId, t, s.askBlocked, s.kind, auto, ho?.step, ho?.error, s.state, autoHo]);
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   const b = [];
@@ -2073,6 +2073,8 @@ function renderActions(s) {
   // Handoff: /handoff, wait for the file, /clear, "Read <file> and continue." (all by the server, handoff.ts).
   const hoBusy = ho && (ho.step === "writing" || ho.step === "clearing");
   if (t && !s.askBlocked) b.push(`<button type="button" data-act="handoff"${hoBusy || s.state === "working" ? " disabled" : ""} title="${hoBusy ? "Handing off…" : s.state === "working" ? "It's working: hand it off when it's done" : "Runs /handoff, then /clear, then has the fresh session read the handoff and continue"}" aria-label="Handoff">↻<span class="lbl"> Handoff</span></button>`);
+  // Auto handoff: the server hands it off by itself once it's over the limit and has sat idle for a few minutes.
+  if (t && !s.askBlocked) b.push(`<button type="button" class="auto${autoHo ? " on" : ""}" data-act="autohandoff" aria-label="Auto handoff ${autoHo ? "on" : "off"}" title="${autoHo ? "Stop handing it off by itself" : `Hand it off by itself once it's over ${Math.round(state.handoffTokens / 1000)}k and idle for ${state.autoHandoffIdleMinutes ?? 5} min`}">⏱<span class="lbl"> Auto handoff ${autoHo ? "on" : "off"}</span></button>`);
   if (!t && !s.askBlocked && s.kind !== "bg") b.push(`<button type="button" data-act="takeover" title="Resume it in Switchboard's tmux so it can be typed into from here">Take over</button>`);
   if (/^(sb|pk)-/.test(t)) b.push(`<button type="button" class="danger" data-act="end" title="Ends it: closes its tmux session">End</button>`);
   box.innerHTML = b.join("") + handoffLine(ho);
@@ -2080,6 +2082,18 @@ function renderActions(s) {
 document.addEventListener("click", async (e) => {
   const b = e.target.closest?.("#p-actions [data-act]"); if (!b) return;
   if (b.dataset.act === "handoff") return handOff(selected);
+  if (b.dataset.act === "autohandoff") {
+    const n = nodes.get(selected); if (!n) return;
+    const s = n.s, who = s.display || s.name, on = !autoHandoffSet.has(s.sessionId);
+    if (on && !confirm(`Auto handoff for ${who}?\n\nOnce it's over ${Math.round(state.handoffTokens / 1000)}k tokens and has been idle for ${state.autoHandoffIdleMinutes ?? 5} minutes, Switchboard runs /handoff, /clear, and has the fresh session read the handoff, without asking.\n\nIt stays on after the handoff. A failed handoff turns it off.`)) return;
+    try {
+      await post("/api/session/autohandoff", { sessionId: s.sessionId, on });
+      if (on) autoHandoffSet.add(s.sessionId); else autoHandoffSet.delete(s.sessionId);
+      if (selected === s.sessionId) { $("p-actions").dataset.key = ""; renderActions(s); }
+      quickNote(on ? `Auto handoff on for ${who}.` : `Auto handoff off for ${who}.`);
+    } catch (err) { quickNote(`Auto handoff didn't change: ${err.message}`, true); }
+    return;
+  }
   const n = nodes.get(selected); if (!n) return;
   const s = n.s, who = s.display || s.name, act = b.dataset.act;
   try {
@@ -2553,6 +2567,7 @@ async function poll() {
   catch { setOnline(false); $("status").textContent = "no connection to the Mac, retrying…"; setTimeout(poll, 2000); return; }
   autoSet = new Set(state.autoApprove || []);
   setHandoffs(state.handoffs || []);
+  autoHandoffSet = new Set(state.autoHandoff || []);
   for (const step of [() => updateSessions(state.sessions), () => renderDispatcher(state.dispatcher), () => updateRoutes(state.dispatcher.routes || []), () => updatePulses(state.pulses || []), () => renderTrustWaits(state.trustWaits || []), renderFanout]) {
     try { step(); } catch (e) { console.error(e); }
   }

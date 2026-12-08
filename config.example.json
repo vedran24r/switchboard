@@ -6,6 +6,7 @@
   "maxLiveSpawned": 5,
   "remoteLogins": ["you@example.com"],
   "handoffTokens": 300000,
+  "autoHandoffIdleMinutes": 5,
   "staleHours": 4,
   "domains": [
     { "match": "~/work/client-a*", "domain": "client", "icon": "🏥", "color": "#0d9488" },

@@ -26,6 +26,8 @@ export interface Config {
   contextWindow: number;
   /** Context size (tokens) from which a session should be handed off or compacted: every turn re-reads all of it. */
   handoffTokens: number;
+  /** Auto handoff (a session's ↻ Auto toggle): hand it off once it's over handoffTokens and idle this many minutes. */
+  autoHandoffIdleMinutes: number;
   /** An idle session with no activity for this many hours counts as stale. */
   staleHours: number;
   port: number;
@@ -63,6 +65,7 @@ const DEFAULTS: Config = {
   pocketStateDir: "~/.pocket-sessions",
   contextWindow: 1_000_000,
   handoffTokens: 300_000,
+  autoHandoffIdleMinutes: 5,
   staleHours: 4,
   port: 8790,
   remoteLogins: [],

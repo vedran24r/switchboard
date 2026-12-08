@@ -191,6 +191,9 @@ fix it first, or say what's failing. Destructive git (force-push, reset --hard, 
   pane but gives a NEW sessionId (checked on 2.1.316), so a job follows pid + tmux name, and the page re-selects
   `newSessionId`. Driven by `handoffTick` in the same 1.5 s interval as auto mode; only from idle, unblocked tmux sessions;
   anything odd stops it before `/clear`. Real run: ~7 s on Haiku.
+  ⏱ Auto handoff (armed ids in `handoff-auto.json`, `autoHandoffTick`): starts the same job once an armed session is
+  idle/stale, over `handoffTokens` and quiet for `autoHandoffIdleMinutes` (default 5, so never mid-thought). The arm moves
+  to the new sessionId after /clear (via the done job); a failed handoff since arming disarms it (no retry loop).
 - Async click handlers that redraw `#p-actions` must check `selected` after their await (Auto's redrew Beta's buttons into
   the next session's sheet).
 - The session list is in start order (`Session.startedAt`, the registry's `startedAt`), never re-sorted by state: Vedran

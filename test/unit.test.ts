@@ -1286,3 +1286,48 @@ test("handoff: a turn that ends without a handoff file stops the job; nothing is
     });
   } finally { rmSync(transcript, { force: true }); }
 });
+
+test("auto handoff: starts only when armed, over the limit and idle long enough; follows the new id; a failure disarms", async () => {
+  const { setAutoHandoff, listAutoHandoff, autoHandoffTick, handoffTick, listHandoffs } = await import("../src/handoff.ts");
+  const { appendFileSync, rmSync } = await import("node:fs");
+  const slug = fx.folders.a.replace(/[^a-zA-Z0-9]/g, "-");
+  const transcript = path.join(home, ".claude", "projects", slug, "bigone-1111-2222.jsonl");
+  const big = (at: number) => JSON.stringify({ type: "assistant", timestamp: new Date(at).toISOString(), message: { model: "claude-test", content: [{ type: "text", text: "done" }], usage: { input_tokens: 10, cache_read_input_tokens: 400_000 } } }) + "\n";
+  const typed = (log: string) => [...log.matchAll(/send-keys -t =pk-claude-bigone: -l -- (.+)$/gm)].map((m) => m[1]);
+  const old = Date.now() - 10 * 60_000;
+  try {
+    await withFakeTmux(async (log) => {
+      // Recent activity: armed and over the limit, but not idle long enough yet.
+      writeFileSync(transcript, big(Date.now()));
+      await withExtraSession({ configDir: ".claude", name: "Bigone", cwd: fx.folders.a, tmux: "pk-claude-bigone:@5.%5", status: "idle" }, async (id) => {
+        assert.throws(() => setAutoHandoff(byName.Client.sessionId, true, config), (e: any) => e.status === 403);
+        await autoHandoffTick(config);
+        assert.deepEqual(typed(log()), [], "not armed: nothing");
+        setAutoHandoff(id, true, config);
+        assert.ok(listAutoHandoff(config).includes(id));
+        await autoHandoffTick(config);
+        assert.deepEqual(typed(log()), [], "idle only seconds: waits");
+      });
+      // Idle 10 minutes (transcript and registry both old): it starts.
+      writeFileSync(transcript, big(old)); utimesSync(transcript, old / 1000, old / 1000);
+      await withExtraSession({ configDir: ".claude", name: "Bigone", cwd: fx.folders.a, tmux: "pk-claude-bigone:@5.%5", status: "idle", updatedAt: old }, async (id) => {
+        await autoHandoffTick(config);
+        assert.deepEqual(typed(log()), ["/handoff"]);
+        await autoHandoffTick(config);
+        assert.deepEqual(typed(log()), ["/handoff"], "one job at a time");
+        // The turn ends with no file: the job fails, and the next pass turns auto handoff off.
+        appendFileSync(transcript, ['{"type":"user","message":{"content":"<command-name>/handoff</command-name>"}}', '{"type":"system","subtype":"turn_duration"}'].join("\n") + "\n");
+        await handoffTick(config);
+        assert.equal(listHandoffs().find((j) => j.sessionId === id)?.step, "failed");
+        await autoHandoffTick(config);
+        assert.ok(!listAutoHandoff(config).includes(id), "disarmed after the failure");
+      });
+    });
+    // The arm moves to the new sessionId when a handoff finished (done job with newSessionId).
+    await withExtraSession({ configDir: ".claude", name: "Moved", cwd: fx.folders.a, tmux: "pk-claude-moved:@4.%4", status: "idle", sessionId: "moved-new-0000" }, async () => {
+      writeFileSync(path.join(fx.state, "handoff-auto.json"), JSON.stringify({ "moved-old-0000": Date.now() }));
+      writeFileSync(path.join(fx.state, "handoff-jobs.json"), JSON.stringify([{ sessionId: "moved-old-0000", newSessionId: "moved-new-0000", pid: process.pid, tmux: "pk-claude-moved", name: "Moved", transcript: "", offset: 0, startedAt: Date.now(), step: "done", stepAt: Date.now() }]));
+      assert.deepEqual(listAutoHandoff(config), ["moved-new-0000"]);
+    });
+  } finally { rmSync(transcript, { force: true }); writeFileSync(path.join(fx.state, "handoff-auto.json"), "{}"); writeFileSync(path.join(fx.state, "handoff-jobs.json"), "[]"); }
+});

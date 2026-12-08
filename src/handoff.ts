@@ -32,6 +32,7 @@ export interface HandoffJob {
 }
 
 const FILE = () => path.join(STATE_DIR, "handoff-jobs.json");
+const AUTO_FILE = () => path.join(STATE_DIR, "handoff-auto.json");
 const LOG = () => path.join(STATE_DIR, "handoff.log");
 const refuse = (message: string, status: number, extra: Record<string, unknown> = {}) => Object.assign(new Error(message), { status, ...extra });
 
@@ -81,6 +82,65 @@ export async function startHandoff(sessionId: string, config: Config = loadConfi
   save([...jobs.filter((j) => j.sessionId !== sessionId), job]);
   log(job, "typed /handoff");
   return job;
+}
+
+/*
+ * Auto handoff: an armed session is handed off by itself once it's over `handoffTokens` and has been idle (not working,
+ * not waiting on Vedran) for `autoHandoffIdleMinutes`, so it never clears while he's still reading its last reply.
+ * The arm follows the session to its new sessionId after /clear. A handoff that fails disarms it (no retry loops).
+ */
+function loadAuto(): Record<string, number> {
+  try { const d = JSON.parse(readFileSync(AUTO_FILE(), "utf8")); return d && typeof d === "object" ? d : {}; } catch { return {}; }
+}
+function saveAuto(map: Record<string, number>) {
+  try { mkdirSync(STATE_DIR, { recursive: true }); writeFileSync(AUTO_FILE(), JSON.stringify(map)); } catch {}
+}
+
+/** Arm or disarm auto handoff. Same guards as the button, except it may be armed while the session works. */
+export function setAutoHandoff(sessionId: string, on: boolean, config: Config = loadConfig()): { autoHandoff: boolean } {
+  const s = listSessions(config).find((x) => x.sessionId === sessionId);
+  if (!s) throw new GoneError("That session isn't running any more");
+  if (on) {
+    if (isDispatcher(s)) throw refuse("Not for Switchboard itself.", 403);
+    if (isBlocked(s.cwd, config)) throw refuse("Auto handoff is off for this folder (blocked).", 403, { blocked: true });
+    if (!s.tmux) throw refuse(`${s.name} doesn't run in tmux, so it can't be handed off from here.`, 409);
+  }
+  const map = loadAuto();
+  if (on) map[sessionId] = Date.now(); else delete map[sessionId];
+  saveAuto(map);
+  return { autoHandoff: on };
+}
+
+/** Armed sessionIds that are live (ended ones are pruned; a job's old id moves to its new one after /clear). */
+export function listAutoHandoff(config: Config = loadConfig(), sessions: Session[] = listSessions(config)): string[] {
+  const map = loadAuto(), live = new Set(sessions.map((s) => s.sessionId));
+  let changed = false;
+  for (const j of load()) {
+    if (j.newSessionId && j.sessionId in map) { map[j.newSessionId] = map[j.sessionId]; delete map[j.sessionId]; changed = true; }
+  }
+  // While /clear runs the old id is gone and the new one isn't known yet: keep the arms of running jobs.
+  const running = new Set(load().filter(active).map((j) => j.sessionId));
+  for (const id of Object.keys(map)) if (!live.has(id) && !running.has(id)) { delete map[id]; changed = true; }
+  if (changed) saveAuto(map);
+  return Object.keys(map).filter((id) => live.has(id));
+}
+
+/** One pass: start a handoff for each armed session that's over the limit and has sat idle long enough. */
+export async function autoHandoffTick(config: Config = loadConfig()): Promise<void> {
+  const sessions = listSessions(config), armed = new Set(listAutoHandoff(config, sessions));
+  if (!armed.size) return;
+  const jobs = load(), arms = loadAuto(), now = Date.now(), idleMs = config.autoHandoffIdleMinutes * 60_000;
+  for (const s of sessions) {
+    if (!armed.has(s.sessionId)) continue;
+    const mine = jobs.filter((j) => j.pid === s.pid && j.tmux === tmuxName(s));
+    if (mine.some(active)) continue;
+    // A failed handoff since it was armed: stop, or it would try again every pass.
+    const failed = mine.find((j) => j.step === "failed" && j.sessionId === s.sessionId && j.stepAt >= (arms[s.sessionId] ?? 0));
+    if (failed) { setAutoHandoff(s.sessionId, false, config); log(failed, "auto handoff turned off after a failed handoff"); continue; }
+    if ((s.state !== "idle" && s.state !== "stale") || s.contextTokens < config.handoffTokens || now - s.lastActivity < idleMs) continue;
+    try { const job = await startHandoff(s.sessionId, config); log(job, `auto handoff: ${Math.round(s.contextTokens / 1000)}k, idle ${Math.round((now - s.lastActivity) / 60_000)} min`); }
+    catch { /* refused this time (it just got busy, …): the next pass looks again */ }
+  }
 }
 
 /** What the transcript says since /handoff was typed: did it start, did its turn end, which file did it write. */

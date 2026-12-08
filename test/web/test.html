@@ -870,7 +870,7 @@ const HELPERS = () => {
     } finally { window.fetch = real; window.prompt = realPrompt; window.confirm = realConfirm; select(null); }
     const srv = async (p, name) => { const res = await fetch(`/api/session/${p}`, { method: "POST", headers: { "content-type": "application/json", "x-switchboard": "1" }, body: JSON.stringify({ sessionId: T.node(name).s.sessionId, name: "x" }) }); return [res.status, !!(await res.json()).blocked]; };
     r.server = [await srv("takeover", "Client"), await srv("rename", "Client"), await srv("end", "Compacted"), await srv("takeover", "Beta")];
-    T.eq(r, { beta: ["Rename", "⚡ Auto off", "↻ Handoff", "End"], compacted: ["Take over"], client: ["End"], renamed: ["Typed /rename Sam's run", false], endDeclined: [1, true], takeDeclined: 1, // 1 = the rename only
+    T.eq(r, { beta: ["Rename", "⚡ Auto off", "↻ Handoff", "⏱ Auto handoff off", "End"], compacted: ["Take over"], client: ["End"], renamed: ["Typed /rename Sam's run", false], endDeclined: [1, true], takeDeclined: 1, // 1 = the rename only
       warns: [false, true], taken: true, ended: null, posts: [["rename", true, "Sam's run"], ["takeover", true, null], ["end", true, null]],
       server: [[403, true], [403, true], [409, false], [409, false]] }, "actions");
     return "ok";
