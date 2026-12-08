@@ -400,7 +400,7 @@
   body.phone .phead .pactions { margin: 0; gap: 4px; flex-wrap: nowrap; }
   body.phone .phead .pactions button { padding: 4px 10px; font-size: 13px; }
   body.phone .phead .pactions:has(.hostatus) { flex-wrap: wrap; }
-  body.phone .pactions [data-act="handoff"] .lbl, body.phone .pactions [data-act="autohandoff"] .lbl { display: none; }
+  body.phone .pactions [data-act="auto"] .lbl, body.phone .pactions [data-act="handoff"] .lbl, body.phone .pactions [data-act="autohandoff"] .lbl { display: none; }
   body.phone aside .phead #p-meta { order: 5; flex: 1 1 calc(100% - 90px); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   body.phone .phead #p-details { order: 6; margin: 0; position: relative; }
   body.phone .phead #p-details summary { padding: 4px 2px; }
@@ -2069,7 +2069,7 @@ function renderActions(s) {
   const b = [];
   if (t && !s.askBlocked) b.push(`<button type="button" data-act="rename" title="Types /rename <name> into it">Rename</button>`);
   // Auto mode: answers this session's permission prompts "Yes" for you, unattended, until you turn it off.
-  if (t && !s.askBlocked) b.push(`<button type="button" class="auto${auto ? " on" : ""}" data-act="auto" title="${auto ? "Stop answering its permission prompts for you" : "Answer its permission prompts (Yes) without you, until turned off"}">⚡ Auto ${auto ? "on" : "off"}</button>`);
+  if (t && !s.askBlocked) b.push(`<button type="button" class="auto${auto ? " on" : ""}" data-act="auto" title="${auto ? "Stop answering its permission prompts for you" : "Answer its permission prompts (Yes) without you, until turned off"}" aria-label="Auto Approve Permissions ${auto ? "on" : "off"}">⚡<span class="lbl"> Auto Approve Permissions ${auto ? "on" : "off"}</span></button>`);
   // Handoff: /handoff, wait for the file, /clear, "Read <file> and continue." (all by the server, handoff.ts).
   const hoBusy = ho && (ho.step === "writing" || ho.step === "clearing");
   if (t && !s.askBlocked) b.push(`<button type="button" data-act="handoff"${hoBusy || s.state === "working" ? " disabled" : ""} title="${hoBusy ? "Handing off…" : s.state === "working" ? "It's working: hand it off when it's done" : "Runs /handoff, then /clear, then has the fresh session read the handoff and continue"}" aria-label="Handoff">↻<span class="lbl"> Handoff</span></button>`);
@@ -2109,11 +2109,11 @@ document.addEventListener("click", async (e) => {
       closePopup();
     } else if (act === "auto") {
       const on = !isAuto(s);
-      if (on && !confirm(`Auto mode for ${who}?\n\nSwitchboard will answer its permission prompts with Yes, without you, until you turn it off. It presses a plain "Yes" only — never "No", and never a "don't ask again". Every approval is logged to ~/.switchboard/auto-approve.log.\n\nThis removes the human check on that session: whatever it asks to run gets a Yes.`)) return;
+      if (on && !confirm(`Auto Approve Permissions for ${who}?\n\nSwitchboard will answer its permission prompts with Yes, without you, until you turn it off. It presses a plain "Yes" only — never "No", and never a "don't ask again". Every approval is logged to ~/.switchboard/auto-approve.log.\n\nThis removes the human check on that session: whatever it asks to run gets a Yes.`)) return;
       await post("/api/session/auto", { sessionId: s.sessionId, on });
       if (on) autoSet.add(s.sessionId); else autoSet.delete(s.sessionId);
       if (selected === s.sessionId) { $("p-actions").dataset.key = ""; renderActions(s); } // another session may be open by now
-      quickNote(on ? `Auto mode on for ${who}: its permission prompts get Yes.` : `Auto mode off for ${who}.`);
+      quickNote(on ? `Auto Approve Permissions on for ${who}: its permission prompts get Yes.` : `Auto Approve Permissions off for ${who}.`);
     } else if (act === "takeover") {
       if (!confirm(`Take over ${who}?\n\nClose it in its original terminal first: two copies writing the same conversation mix it up.\n\nIt's then resumed (claude --resume) in Switchboard's tmux, in ${short(s.cwd)}, and can be typed into from here.`)) return;
       const r = await post("/api/session/takeover", { sessionId: s.sessionId }, 30_000);
@@ -2158,7 +2158,7 @@ function renderQuick(s) {
   box.dataset.key = key;
   const mark = s.ask ? "" : `<button type="button" class="markwait${marked ? " on" : ""}" data-mark="${esc(s.sessionId)}" title="${marked ? "Clear your flag" : "Flag it yourself: shows the ? and Yes / No. Clears when it next replies."}">${marked ? "✓ Waiting on me" : "Mark as waiting on me"}</button>`;
   // When auto mode is on and it's a permission dialog, the server is about to press Yes: say so above the buttons.
-  const autobanner = auto && ask?.kind === "permission" && !ask.picker ? `<div class="autobanner">⚡ Auto mode is answering this <b>Yes</b>…</div>` : "";
+  const autobanner = auto && ask?.kind === "permission" && !ask.picker ? `<div class="autobanner">⚡ Auto Approve Permissions is answering this <b>Yes</b>…</div>` : "";
   if (!ask) { box.innerHTML = mark; return; }
   if (s.askBlocked) { box.innerHTML = `<span class="qlabel">It's asking you something. Quick replies are off for this folder: answer it in its own terminal (Details → Open in a terminal).</span>${mark}`; return; }
   // A question picker: typing a reply would land in the picker, so it's the form (in the chat) or the Terminal tab.
@@ -2651,7 +2651,7 @@ function renderList(list) {
     const label = s.state === "needs-you" ? "needs you" : s.state, line = (s.doing || "").replace(/\s+/g, " ").trim();
     return `<button type="button" class="srow-s${s.sessionId === selected ? " on" : ""}" data-id="${esc(s.sessionId)}" style="--tint:${esc(s.color || "var(--accent)")}">
       <span class="av" style="background:${esc(s.color)}">${esc(s.icon)}${askOf(s) ? `<span class="q">?</span>` : ""}${isUnread(s) ? `<span class="u"></span>` : ""}</span>
-      <span class="nm" title="${esc(s.name)}">${isLocal(s) ? `<span class="lm" title="Local model: ${esc(s.model)}">🦙</span>` : ""}${isAuto(s) ? `<span class="am" title="Auto mode: permission prompts answered Yes without you">⚡</span>` : ""}${esc(s.display || s.name)}<span class="st ${s.state}">${label}</span></span>
+      <span class="nm" title="${esc(s.name)}">${isLocal(s) ? `<span class="lm" title="Local model: ${esc(s.model)}">🦙</span>` : ""}${isAuto(s) ? `<span class="am" title="Auto Approve Permissions: permission prompts answered Yes without you">⚡</span>` : ""}${esc(s.display || s.name)}<span class="st ${s.state}">${label}</span></span>
       <span class="rt${s.needsHandoff ? " hot" : ""}">${s.agents?.length ? `<span class="ag" title="${esc(agentsTip(s.agents))}">🤖${s.agents.length > 1 ? s.agents.length : ""}</span> ` : ""}${Math.round(s.contextTokens / 1000)}k · ${ago(s.lastActivity)}</span>
       <span class="ln">${esc(line || short(s.cwd))}</span></button>`;
   }).join("") || `<div class="empty">No live sessions.</div>`;

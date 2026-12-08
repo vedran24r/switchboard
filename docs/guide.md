@@ -116,7 +116,7 @@ Three columns: the Switchboard chat (drag its right edge to resize), the session
     (while the original still runs, the tmux copy is the row shown). A second Take over of the same session is refused
     while the first is still starting. By hand: `cd <folder> && sb run --resume <session id>`, or answer the prompt with
     `tmux -L switchboard attach -t sb-<profile>-<folder>`. Not in `blocked` folders.
-  - **⚡ Auto mode:** for a session you'll keep clicking **Yes** on anyway (a local session that asks permission for
+  - **⚡ Auto Approve Permissions:** for a session you'll keep clicking **Yes** on anyway (a local session that asks permission for
     harmless commands every few minutes). While it's on, Switchboard answers that session's **permission dialogs** with
     **Yes** for you, without a click — even with no tab open (a loop in the map server does it). It presses a plain
     "Yes" only: never "No", and never a "don't ask again" that would change Claude's own settings; a dialog with no
@@ -124,6 +124,13 @@ Three columns: the Switchboard chat (drag its right edge to resize), the session
     dialog. The armed session shows a ⚡ in the list, and every approval is logged to `~/.switchboard/auto-approve.log`.
     It's off for `blocked` folders and for Switchboard itself. **This removes the human check on that session**: whatever
     it asks to run gets a Yes, so arm it only where that's what you want, and turn it off when you're done.
+  - **↻ Handoff:** for a session whose context got big. Switchboard types `/handoff`, waits for the handoff file,
+    types `/clear`, then `Read <file> and continue.`, so the work carries on in a fresh, small context. Only from an idle
+    session in tmux; if no handoff file turns up it stops before `/clear`. Steps are logged to `~/.switchboard/handoff.log`.
+    By hand: `/handoff`, then `/clear`, then `Read <the file it names> and continue.`
+  - **⏱ Auto handoff:** the same, by itself, once that session is over `handoffTokens` (300k) and has been idle for
+    `autoHandoffIdleMinutes` (5) — both in `~/.switchboard/config.json`. It stays on after each handoff; a failed one
+    turns it off.
 - **Shell and slash commands:** a `!command` or `/command` you send shows as your own 🖥 line with its output folded.
 
 ### Voice

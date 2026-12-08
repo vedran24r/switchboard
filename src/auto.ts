@@ -32,7 +32,7 @@ export function setAuto(sessionId: string, on: boolean, config: Config = loadCon
   const s = listSessions(config).find((x) => x.sessionId === sessionId);
   if (!s) throw refuse("That session isn't running any more", 410);
   if (on) {
-    if (isBlocked(s.cwd, config)) throw refuse("Auto mode is off for this folder (blocked). Answer it in its own terminal.", 403);
+    if (isBlocked(s.cwd, config)) throw refuse("Auto Approve Permissions is off for this folder (blocked). Answer it in its own terminal.", 403);
     if (isDispatcher(s)) throw refuse("Not for Switchboard itself.", 403);
     if (!s.tmux) throw refuse(`${s.name} doesn't run in tmux, so there's nothing to answer from here.`, 409);
   }
