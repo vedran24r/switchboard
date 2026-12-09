@@ -633,6 +633,8 @@ const seenRoutes = new Set(); let firstLoad = true;
 const pendingSays = []; // messages sent, not yet in the transcript
 
 const ago = (ms) => { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? "now" : m < 60 ? m + "m" : m < 1440 ? Math.round(m / 60) + "h" : Math.round(m / 1440) + "d"; };
+// "just now" / "5m ago", for sentences (the list's compact "now" / "5m" uses ago()).
+const agoText = (ms) => { const a = ago(ms); return a === "now" ? "just now" : a + " ago"; };
 const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const short = (p) => p.replace(/^\/Users\/[^/]+/, "~");
@@ -1526,7 +1528,7 @@ function needsTop(s, ask) {
   const buttons = s.askBlocked ? "" : ask.options.map((o, i) => `<button type="button" data-nq="${i}" title="${o.key ? `Presses ${esc(o.key)} in its terminal` : `Sends “${esc(o.send)}”`}">${esc(o.label)}</button>`).join("");
   const here = formable(s, ask) ? `<button type="button" class="go" data-nform>Answer here</button>` : "";
   const open = here ? "Open" : ask.picker && !ask.options.length ? "Answer the form →" : buttons ? "Open" : "Answer →";
-  return `${chipHtml(look)} <span class="label">${esc(ago(s.lastActivity))} ago</span>
+  return `${chipHtml(look)} <span class="label">${esc(agoText(s.lastActivity))}</span>
     <div class="nq">${ask.tool || ask.detail ? permHtml(ask) : esc(clip(q, 260))}</div><div class="nbtns">${buttons}${here}<button type="button"${here ? "" : ` class="go"`} data-nopen>${open}</button></div>`;
 }
 $("needs").addEventListener("click", async (e) => {
@@ -2040,7 +2042,7 @@ function renderPopupInfo() {
   renderThinking();
   const s = n.s, pct = Math.min(100, s.contextPct);
   $("p-name").textContent = s.display || s.name; $("p-name").title = s.name;
-  $("p-meta").textContent = `${s.state.replace("-", " ")}${s.waitingFor ? " · " + s.waitingFor : ""} · ${Math.round(s.contextTokens / 1000)}k (${s.contextPct}%) · ${short(s.cwd)} · ${ago(s.lastActivity)} ago`;
+  $("p-meta").textContent = `${s.state.replace("-", " ")}${s.waitingFor ? " · " + s.waitingFor : ""} · ${Math.round(s.contextTokens / 1000)}k (${s.contextPct}%) · ${short(s.cwd)} · ${agoText(s.lastActivity)}`;
   const html = `
     <div class="row"><div class="label">Context</div>${Math.round(s.contextTokens / 1000)}k tokens (${s.contextPct}%) · ${esc(s.model ?? "")}
       <div class="bar"><i style="width:${pct}%;background:${s.needsHandoff ? "var(--handoff)" : "var(--working)"}"></i></div>
