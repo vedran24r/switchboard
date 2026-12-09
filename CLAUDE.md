@@ -191,10 +191,12 @@ fix it first, or say what's failing. Destructive git (force-push, reset --hard, 
   the local, harmless-but-noisy prompts Vedran would hit Yes on anyway; the log is the trail.
 - ↻ Handoff (`src/handoff.ts`, jobs in `~/.switchboard/handoff-jobs.json`, steps in `handoff.log`): types `/handoff`, waits for
   that turn's `system`/`turn_duration` and the file (the reply's "Handoff written: <path>", else a Write to `*/handoffs/*.md`;
-  must exist and be newer than the press), types `/clear`, then `Read <file> and continue.` `/clear` keeps the pid and tmux
+  must exist; it may be unchanged when the session judged it current), types `/clear`, then `Read <file> and continue.` `/clear` keeps the pid and tmux
   pane but gives a NEW sessionId (checked on 2.1.316), so a job follows pid + tmux name, and the page re-selects
   `newSessionId`. Driven by `handoffTick` in the same 1.5 s interval as auto mode; only from idle, unblocked tmux sessions;
   anything odd stops it before `/clear`. Real run: ~7 s on Haiku.
+  Refused while the input box holds unsent text (`inputDraft`: the `❯` line under a rule, dim ESC[2m = Claude's grey
+  suggestion, ignored): typed onto a draft, "<draft>/handoff" went out as one plain message (2026-12-09).
   ⏱ Auto handoff (armed ids in `handoff-auto.json`, `autoHandoffTick`): starts the same job once an armed session is
   idle/stale, over `handoffTokens` and quiet for `autoHandoffIdleMinutes` (default 5, so never mid-thought). The arm moves
   to the new sessionId after /clear (via the done job); a failed handoff since arming disarms it (no retry loop).

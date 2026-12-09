@@ -1360,3 +1360,42 @@ test("auto handoff: starts only when armed, over the limit and idle long enough;
     });
   } finally { rmSync(transcript, { force: true }); writeFileSync(path.join(fx.state, "handoff-auto.json"), "{}"); writeFileSync(path.join(fx.state, "handoff-jobs.json"), "[]"); }
 });
+
+test("handoff: unsent text in the input box blocks it (Claude's dim suggestion doesn't); an unchanged file still counts", async () => {
+  const { inputDraft, startHandoff, handoffTick, listHandoffs } = await import("../src/handoff.ts");
+  const { appendFileSync, rmSync } = await import("node:fs");
+  const rule = "\x1b[38;5;244m" + "─".repeat(40) + "\n";
+  const box = (inner: string) => `\x1b[38;5;246m✻ Baked for 4s\x1b[39m\n${rule}\x1b[39m❯ ${inner}\n${rule}\x1b[39m  \x1b[2m\x1b[36mOpus 5.5\x1b[0m\n`;
+  // Shapes captured from Claude Code 2.1.316 (capture-pane -e).
+  assert.equal(inputDraft(box("\x1b[2m/clear\x1b[0m")), "", "grey suggestion");
+  assert.equal(inputDraft(box("")), "", "empty box");
+  assert.equal(inputDraft(box("draft words here")), "draft words here");
+  assert.equal(inputDraft(`${rule}\x1b[39m❯ line one\n  line two\n${rule}`), "line one\n  line two", "multi-line draft");
+  assert.equal(inputDraft("no prompt on screen\n"), "");
+  const slug = fx.folders.a.replace(/[^a-zA-Z0-9]/g, "-");
+  const transcript = path.join(home, ".claude", "projects", slug, "drafty-1111-2222.jsonl"), note = path.join(home, ".claude", "handoffs", "drafty.md");
+  writeFileSync(transcript, "");
+  mkdirSync(path.dirname(note), { recursive: true }); writeFileSync(note, "# old but current\n");
+  const old = Date.now() / 1000 - 3600; utimesSync(note, old, old);
+  try {
+    await withFakeTmux(async (log) => {
+      await withExtraSession({ configDir: ".claude", name: "Drafty", cwd: fx.folders.a, tmux: "pk-claude-drafty:@3.%3", status: "idle" }, async (id) => {
+        await assert.rejects(startHandoff(id, config), (e: any) => e.status === 409 && /unsent text.*so anything we need/.test(e.message));
+        assert.doesNotMatch(log(), /send-keys/, "nothing typed onto the draft");
+      });
+    }, { "pk-claude-drafty": box("so anything we need to add?") });
+    await withFakeTmux(async (log) => {
+      await withExtraSession({ configDir: ".claude", name: "Drafty", cwd: fx.folders.a, tmux: "pk-claude-drafty:@3.%3", status: "idle" }, async (id) => {
+        await startHandoff(id, config);
+        appendFileSync(transcript, [
+          { type: "user", message: { content: "<command-message>handoff</command-message>\n<command-name>/handoff</command-name>" } },
+          { type: "assistant", message: { content: [{ type: "text", text: `It's current, nothing to rewrite.\n\n+ Handoff written: ${note}\n+ Run /clear, then: Read ${note} and continue.` }] } },
+          { type: "system", subtype: "turn_duration" },
+        ].map((e) => JSON.stringify(e)).join("\n") + "\n");
+        await handoffTick(config);
+        assert.equal(listHandoffs().find((j) => j.sessionId === id)?.step, "clearing", "an unchanged handoff file is fine");
+        assert.match(log(), /-l -- \/clear$/m);
+      });
+    }, { "pk-claude-drafty": box("\x1b[2mRead the handoff\x1b[0m") });
+  } finally { rmSync(transcript, { force: true }); rmSync(note, { force: true }); writeFileSync(path.join(fx.state, "handoff-jobs.json"), "[]"); }
+});

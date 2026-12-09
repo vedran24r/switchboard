@@ -1,8 +1,10 @@
+import { execFileSync } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { STATE_DIR, isBlocked, loadConfig, type Config } from "./config.ts";
 import { GoneError, isDispatcher, sayTo } from "./dispatcher.ts";
 import { listSessions, type Session } from "./sessions.ts";
+import { socketFor } from "./tmux.ts";
 
 /**
  * One-button handoff: types `/handoff` into a session, waits for that turn to end and finds the handoff file it wrote,
@@ -72,6 +74,8 @@ export async function startHandoff(sessionId: string, config: Config = loadConfi
   if (!s.tmux) throw refuse(`${s.name} doesn't run in tmux, so it can't be handed off from here. Take it over first.`, 409);
   if (s.state === "working") throw refuse(`${s.name} is working. Hand it off when it's done.`, 409);
   if (s.state === "needs-you") throw refuse(`${s.name} is waiting on you. Answer it first, then hand it off.`, 409);
+  const draft = paneDraft(tmuxName(s));
+  if (draft) throw refuse(`${s.name} has unsent text in its input box (“${draft.length > 60 ? draft.slice(0, 60) + "…" : draft}”). Send or clear it first, then hand it off.`, 409);
   const jobs = listHandoffs();
   if (jobs.some((j) => active(j) && j.pid === s.pid && j.tmux === tmuxName(s))) throw refuse(`${s.name} is already being handed off.`, 409);
   let offset = 0;
@@ -143,6 +147,28 @@ export async function autoHandoffTick(config: Config = loadConfig()): Promise<vo
   }
 }
 
+/**
+ * Text sitting unsent in Claude Code's input box, from `capture-pane -e`: the `❯` line right under a rule, down to the
+ * next rule. Claude's own grey suggestion is drawn dim (ESC[2m) and doesn't count. Typing /handoff onto a draft would
+ * send "<draft>/handoff" as one ordinary message (2026-12-09), so the handoff waits for an empty box.
+ */
+export function inputDraft(ansi: string): string {
+  const lines = ansi.split("\n"), plain = (l: string) => l.replace(/\x1b\[[0-9;]*m/g, "");
+  const isRule = (l: string) => /^[─━]{8,}/.test(plain(l).trim());
+  for (let i = lines.length - 1; i > 0; i--) {
+    if (!/^❯(?:[\s\u00a0]|$)/.test(plain(lines[i])) || !isRule(lines[i - 1])) continue;
+    const parts: string[] = [];
+    for (let k = i; k < lines.length && !isRule(lines[k]); k++) parts.push(k === i ? lines[k].replace(/^.*?❯/, "") : lines[k]);
+    return parts.join("\n").replace(/\x1b\[2m[\s\S]*?(?:\x1b\[(?:0|22)?m|$)/g, "").replace(/\x1b\[[0-9;]*m/g, "").replace(/\u00a0/g, " ").trim();
+  }
+  return "";
+}
+
+function paneDraft(tmux: string): string {
+  try { return inputDraft(execFileSync("tmux", [...socketFor(tmux), "capture-pane", "-e", "-p", "-t", `=${tmux}:`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })); }
+  catch { return ""; } // can't read it: sayTo will say what's wrong
+}
+
 /** What the transcript says since /handoff was typed: did it start, did its turn end, which file did it write. */
 export function readHandoffTurn(transcript: string, offset: number): { begun: boolean; ended: boolean; file?: string } {
   let text = "";
@@ -206,7 +232,8 @@ export async function handoffTick(config: Config = loadConfig()): Promise<void> 
         }
         if (s.state === "needs-you") continue; // it asked something at the end: wait for Vedran
         if (!turn.file) { fail(job, `${job.name} finished /handoff without naming a handoff file. Nothing was cleared.`); continue; }
-        if (!existsSync(turn.file) || statSync(turn.file).mtimeMs < job.startedAt - 5_000) { fail(job, `The handoff file isn't there (${turn.file}). Nothing was cleared.`); continue; }
+        // It may name a file it left as it was (it judged it current, 2026-12-09): fine, as long as it's there.
+        if (!existsSync(turn.file)) { fail(job, `The handoff file isn't there (${turn.file}). Nothing was cleared.`); continue; }
         job.file = turn.file;
         await sayTo(s.sessionId, "/clear", config);
         job.step = "clearing"; job.stepAt = now; changed = true;
