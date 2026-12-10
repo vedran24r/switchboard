@@ -1498,6 +1498,53 @@ const HELPERS = () => {
     return "ok";
   });
 
+  await check("＋ New profile chips: only with 2+ profiles; personal filters to ~/Personal folders; spawn sends the folder's profile; row tag", P, async () => {
+    setTab("list"); select(null); $("ns-done").textContent = "";
+    const real = window.fetch, spawns = [];
+    const folders = [
+      { path: "/h/Projects/alpha", label: "~/Projects/alpha", recent: true, profile: "claude" },
+      { path: "/h/Personal", label: "~/Personal", recent: false, profile: "personal" },
+      { path: "/h/Personal/oblivion", label: "~/Personal/oblivion", recent: false, profile: "personal" },
+    ];
+    window.fetch = (u, o) => {
+      if (String(u) === "/api/folders") return Promise.resolve(new Response(JSON.stringify({ folders }), { status: 200 }));
+      if (String(u) === "/api/spawn") { spawns.push(JSON.parse(o.body)); return Promise.resolve(new Response(JSON.stringify({ name: "Mods", backend: "tmux", profile: "personal", cwd: "/h/Personal/oblivion", attach: "a" }), { status: 200 })); }
+      return real(u, o);
+    };
+    const r = {};
+    try {
+      $("newbtn-list").click();
+      for (let i = 0; i < 40 && !$("ns-folders").querySelector(".nsf"); i++) await T.sleep(50);
+      const chips = () => [...$("ns-profiles").querySelectorAll("button")].map((b) => b.textContent + (b.classList.contains("on") ? "*" : ""));
+      const shown = () => [...$("ns-folders").querySelectorAll(".nsf span")].map((x) => x.textContent);
+      r.chips = [!$("ns-profiles").hidden, chips()];
+      r.all = shown().length;
+      r.recentMarks = [...$("ns-folders").querySelectorAll(".nsf")].map((b) => !!b.querySelector(":scope > i"));
+      r.tags = [...$("ns-folders").querySelectorAll(".nsf .pf")].map((x) => x.textContent);
+      $("ns-profiles").querySelector('[data-profile="personal"]').click();
+      r.personal = [chips(), shown()];
+      $("ns-folders").querySelectorAll(".nsf")[1].click();
+      r.folder = $("ns-folder").textContent;
+      $("ns-name").value = "Mods"; $("ns-start").click();
+      for (let i = 0; i < 30 && !$("newsheet").hidden; i++) await T.sleep(50);
+      r.sent = spawns.map((b) => [b.cwd, b.profile]);
+      for (let i = 0; i < 20 && history.state?.sb === "new"; i++) await T.sleep(50);
+      // One profile only: no chips.
+      folders.splice(1, 2);
+      $("newbtn-list").click();
+      for (let i = 0; i < 40 && !$("ns-folders").querySelector(".nsf"); i++) await T.sleep(50);
+      r.oneProfile = $("ns-profiles").hidden;
+      closeNew();
+      for (let i = 0; i < 20 && history.state?.sb === "new"; i++) await T.sleep(50); // its history.back() lands before the next test
+    } finally { window.fetch = real; }
+    r.rowTag = [/>personal<\/em>/.test(profileTag("personal")), profileTag("claude"), profileTag(undefined)];
+    $("ns-done").textContent = ""; setTab("chat");
+    T.eq(r, { chips: [true, ["All*", "claude (work)", "personal"]], all: 3, recentMarks: [true, false, false], tags: ["personal", "personal"],
+      personal: [["All", "claude (work)", "personal*"], ["~/Personal", "~/Personal/oblivion"]], folder: "~/Personal/oblivion (personal profile)",
+      sent: [["/h/Personal/oblivion", "personal"]], oneProfile: true, rowTag: [true, "", ""] }, "profile chips");
+    return "ok";
+  });
+
   await check("🦙 Local: hidden without localModel; opens New in local mode with status + chat link; spawn sends local; row mark for non-Claude models", P, async () => {
     setTab("list"); select(null); $("ns-done").textContent = "";
     const r = { hiddenByDefault: $("localbtn-list").hidden };

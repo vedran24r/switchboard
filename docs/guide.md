@@ -8,7 +8,7 @@ sb up                         # dispatcher + map, opens the browser
 sb map                        # serve only the map (what launchd runs)
 sb ls [--json]                # every live session: state, context (! = hand off), last activity, folder
 sb say "what's waiting on me?"            # type into the dispatcher from a terminal
-sb spawn --cwd ~/Projects/x --name "short name" [--group G] [--local] ["first task"]   # start a session (guarded; --local = local model; no task = starts idle)
+sb spawn --cwd ~/Projects/x --name "short name" [--profile P] [--group G] [--local] ["first task"]   # start a session (guarded; --local = local model; no task = starts idle)
 sb local                                                       # is the local model up, which one, its chat page
 sb send "PZ" "check the inventory"        # type into a session by name (profiles in sendProfiles only)
 sb pulse "PZ" "Misc" --kind needs-you     # flash those sessions' rows on the page (needs-you | continue | info)
@@ -244,7 +244,7 @@ Personal values live only here, never in the repo. Start from `config.example.js
 | Key | What it does |
 |---|---|
 | `blocked` | Folders Switchboard never starts, types into or answers in (other accounts, client data). Prefix match, `*` = any suffix. |
-| `profiles`, `configDirs` | Folder → Claude profile, profile → `CLAUDE_CONFIG_DIR` (e.g. a separate games account). |
+| `profiles`, `configDirs` | Folder → Claude profile, profile → `CLAUDE_CONFIG_DIR` (e.g. `~/Personal` → `personal` → `~/.claude-personal`, a separate account). The folder always decides; `sb spawn --profile P` and the ＋ New profile chips only check/filter. |
 | `sendProfiles` | Profiles `sb send` may type into. |
 | `maxLiveSpawned` | At most this many live sessions started by Switchboard (default 5). |
 | `backend` | Where new sessions start: `auto` (Pocket if running, else own tmux), `tmux`, `pocket`, `bg`. |
@@ -259,6 +259,8 @@ Personal values live only here, never in the repo. Start from `config.example.js
 - **Blocked folders:** no starting, typing, quick replies, chips, quick keys or terminal view there.
 - **Session cap:** at most `maxLiveSpawned` sessions started by Switchboard.
 - **Name clashes:** refused.
+- **Profile follows the folder:** `--profile personal` in a folder that maps to another profile is refused (PROFILE), so a
+  personal-account session never starts in a work or client folder. Blocked folders are refused before that, on any profile.
 - **Many new sessions:** more than 3 from one message is listed first and needs your OK.
 - **Nothing destructive:** Switchboard never ends sessions or does anything destructive on its own.
 
@@ -271,6 +273,11 @@ folder.
 - **Approvals:** come only from you. A message passed along from another session doesn't count.
 - **Handoffs:** sessions over `handoffTokens` get a red ring. "hand off X" makes X write
   `~/.switchboard/handoffs/<name>-<date>.md`, then a fresh session continues from that note.
+
+## Other Claude profiles (personal, game)
+Each profile is its own `CLAUDE_CONFIG_DIR` with its own login, memory, settings and MCPs. Switchboard finds every
+`~/.claude-*` folder that has sessions, tags their rows (and `sb ls`) with the profile, and reaches them with `sb send`
+(SendMessage only sees the dispatcher's own profile). Setting up the personal one: [personal-profile.md](personal-profile.md).
 
 ## Tests
 ```bash

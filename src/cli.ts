@@ -16,12 +16,14 @@ const HELP = `sb — Switchboard: one voice channel, many Claude sessions
                             make those bubbles pulse on the map for ~1.5 s (all tabs); types nothing anywhere
   sb send NAME TEXT         type TEXT into session NAME (for profiles SendMessage can't reach, e.g. game;
                             allowed profiles: sendProfiles in ~/.switchboard/config.json; blocked folders stay blocked)
-  sb ls [--json]            every live session: state, context, folder
+  sb ls [--json]            every live session: state, context, folder (and its profile, when not "claude")
   sb remote on|off|status   open the map on your phone: HTTPS on your tailnet only (tailscale serve,
                             port remotePort; logins allowed: remoteLogins in ~/.switchboard/config.json)
-  sb spawn --cwd DIR --name NAME [--group G] [--local] PROMPT
+  sb spawn --cwd DIR --name NAME [--profile P] [--group G] [--local] PROMPT
                             start a session with a first task (guarded: blocked folders, max live
                             sessions, name clashes; in Pocket if it's running, else in Switchboard's tmux)
+                            The folder picks the profile (profiles in config.json, e.g. ~/Personal → personal);
+                            --profile P says which one you mean and is refused if the folder maps elsewhere
                             --local: on the local model (localModel in config.json), refused if it's down
   sb local                  is the local model up, which model, its chat page
   sb run [claude args...]   start Claude Code here inside Switchboard's tmux, so the map and phone can type
@@ -60,16 +62,16 @@ async function main(argv: string[]) {
       if (rest.includes("--json")) return console.log(JSON.stringify(sessions, null, 2));
       for (const s of sessions) {
         const ctx = `${Math.round(s.contextTokens / 1000)}k`.padStart(5) + (s.needsHandoff ? "!" : " ");
-        console.log(`${s.state.padEnd(9)} ${ctx} ${ago(s.lastActivity).padStart(4)}  ${s.name.padEnd(30)} ${s.cwd.replace(HOME, "~")}`);
+        console.log(`${s.state.padEnd(9)} ${ctx} ${ago(s.lastActivity).padStart(4)}  ${s.name.padEnd(30)} ${s.cwd.replace(HOME, "~")}${s.profile !== "claude" ? `  [${s.profile}]` : ""}`);
       }
       return;
     }
     case "spawn": {
-      const cwd = flag("cwd"), name = flag("name"), group = flag("group");
+      const cwd = flag("cwd"), name = flag("name"), group = flag("group"), profile = flag("profile");
       const li = rest.indexOf("--local"), local = li >= 0 && rest.splice(li, 1).length > 0;
       const prompt = rest.join(" ");
-      if (!cwd || !name) throw new Error("usage: sb spawn --cwd DIR --name NAME [--group G] [--local] [PROMPT]");
-      const result = await spawnSession({ cwd, name, prompt, group, local });
+      if (!cwd || !name) throw new Error("usage: sb spawn --cwd DIR --name NAME [--profile P] [--group G] [--local] [PROMPT]");
+      const result = await spawnSession({ cwd, name, prompt, group, local, profile });
       return console.log(JSON.stringify(result));
     }
     case "local":

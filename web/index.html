@@ -512,6 +512,12 @@
   .nscheck { display: flex; gap: 8px; align-items: center; font-size: 13px; }
   .nscheck[hidden] { display: none; }
   .srow-s .lm { margin-right: 4px; }
+  /* A session on another Claude profile (personal, game: its own login): a small tag after the name. */
+  .pf { font-size: 10.5px; font-weight: 600; font-style: normal; border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; margin-left: 5px; color: var(--muted); }
+  .nsprofiles { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .nsprofiles[hidden] { display: none; }
+  .nsprofiles button { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 14px; padding: 3px 11px; font-size: 12.5px; }
+  .nsprofiles button.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--panel)); font-weight: 600; }
   .nsdone { margin: 0 16px 8px; font-size: 12.5px; color: #2fbf71; }
   .nsdone:empty { display: none; }
   #newsheet { position: fixed; inset: 0; z-index: 40; background: rgba(0,0,0,.45); display: grid; place-items: center; }
@@ -527,7 +533,7 @@
     background: none; color: var(--ink); padding: 9px 4px; font-size: 14px; }
   .nsf:active, .nsf:hover { background: var(--soft); }
   .nsf span { grid-column: 1; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .nsf i { grid-row: 1; grid-column: 2; font-style: normal; font-size: 11px; color: var(--accent); }
+  .nsf > i { grid-row: 1; grid-column: 2; font-style: normal; font-size: 11px; color: var(--accent); }
   #ns-form { display: flex; flex-direction: column; gap: 10px; overflow-y: auto; min-height: 0; }
   #ns-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
   .nsfolder { display: flex; align-items: center; gap: 8px; font-weight: 600; overflow-wrap: anywhere; }
@@ -581,6 +587,7 @@
     <div class="nshead"><button type="button" class="nsclose" id="ns-close">Cancel</button><h2 id="ns-title">New session</h2></div>
     <div class="nslocal" id="ns-local" hidden></div>
     <div id="ns-pick">
+      <div class="nsprofiles" id="ns-profiles" role="group" aria-label="Profile" hidden></div>
       <input id="ns-filter" type="search" placeholder="Filter folders…" autocomplete="off" aria-label="Filter folders">
       <div class="nsfolders" id="ns-folders"><div class="hint">Loading…</div></div>
     </div>
@@ -692,6 +699,8 @@ function retryUnsent() {
 }
 
 /* ---------- Sessions ---------- */
+/** A tag for sessions/folders on another Claude profile (its own login); nothing for the default "claude". */
+function profileTag(p) { return p && p !== "claude" ? `<em class="pf" title="Claude profile: ${esc(p)} (its own login, ~/.claude-${esc(p)})">${esc(p)}</em>` : ""; }
 function attachCommand(s) {
   if (s.tmux) { const t = s.tmux.split(":")[0]; return t.startsWith("pk-") ? `pocket attach ${t}` : `sb attach ${t}`; }
   const env = s.profile !== "claude" ? `CLAUDE_CONFIG_DIR=~/.claude-${s.profile} ` : "";
@@ -2042,7 +2051,7 @@ function renderPopupInfo() {
   renderThinking();
   const s = n.s, pct = Math.min(100, s.contextPct);
   $("p-name").textContent = s.display || s.name; $("p-name").title = s.name;
-  $("p-meta").textContent = `${s.state.replace("-", " ")}${s.waitingFor ? " · " + s.waitingFor : ""} · ${Math.round(s.contextTokens / 1000)}k (${s.contextPct}%) · ${short(s.cwd)} · ${agoText(s.lastActivity)}`;
+  $("p-meta").textContent = `${s.profile && s.profile !== "claude" ? s.profile + " profile · " : ""}${s.state.replace("-", " ")}${s.waitingFor ? " · " + s.waitingFor : ""} · ${Math.round(s.contextTokens / 1000)}k (${s.contextPct}%) · ${short(s.cwd)} · ${agoText(s.lastActivity)}`;
   const html = `
     <div class="row"><div class="label">Context</div>${Math.round(s.contextTokens / 1000)}k tokens (${s.contextPct}%) · ${esc(s.model ?? "")}
       <div class="bar"><i style="width:${pct}%;background:${s.needsHandoff ? "var(--handoff)" : "var(--working)"}"></i></div>
@@ -2653,7 +2662,7 @@ function renderList(list) {
     const label = s.state === "needs-you" ? "needs you" : s.state, line = (s.doing || "").replace(/\s+/g, " ").trim();
     return `<button type="button" class="srow-s${s.sessionId === selected ? " on" : ""}" data-id="${esc(s.sessionId)}" style="--tint:${esc(s.color || "var(--accent)")}">
       <span class="av" style="background:${esc(s.color)}">${esc(s.icon)}${askOf(s) ? `<span class="q">?</span>` : ""}${isUnread(s) ? `<span class="u"></span>` : ""}</span>
-      <span class="nm" title="${esc(s.name)}">${isLocal(s) ? `<span class="lm" title="Local model: ${esc(s.model)}">🦙</span>` : ""}${isAuto(s) ? `<span class="am" title="Auto Approve Permissions: permission prompts answered Yes without you">⚡</span>` : ""}${esc(s.display || s.name)}<span class="st ${s.state}">${label}</span></span>
+      <span class="nm" title="${esc(s.name)}">${isLocal(s) ? `<span class="lm" title="Local model: ${esc(s.model)}">🦙</span>` : ""}${isAuto(s) ? `<span class="am" title="Auto Approve Permissions: permission prompts answered Yes without you">⚡</span>` : ""}${esc(s.display || s.name)}${profileTag(s.profile)}<span class="st ${s.state}">${label}</span></span>
       <span class="rt${s.needsHandoff ? " hot" : ""}">${s.agents?.length ? `<span class="ag" title="${esc(agentsTip(s.agents))}">🤖${s.agents.length > 1 ? s.agents.length : ""}</span> ` : ""}${Math.round(s.contextTokens / 1000)}k · ${ago(s.lastActivity)}</span>
       <span class="ln">${esc(line || short(s.cwd))}</span></button>`;
   }).join("") || `<div class="empty">No live sessions.</div>`;
@@ -2671,7 +2680,7 @@ $("rows").addEventListener("click", (e) => { const b = e.target.closest(".srow-s
 /* "＋ New": pick a folder (recent ones first, from GET /api/folders: blocked folders are never listed), an optional
    name and the first prompt. POST /api/spawn goes through spawnSession, so its guards (blocked folders, the live
    session limit) decide, and their text is shown as it is. On success it's back to the Sessions list. */
-let newFolders = [], newCwd = "", localInfo = null;
+let newFolders = [], newCwd = "", localInfo = null, newProfile = "";
 /* 🦙 Local: GET /api/local says whether localModel is set (else the button stays hidden), whether it's up, and its chat page. */
 async function loadLocal() {
   try { const res = await request("/api/local", { cache: "no-store" }, 8000); localInfo = res.ok ? await res.json() : null; } catch { localInfo = null; }
@@ -2697,13 +2706,13 @@ async function openNew({ local = false } = {}) {
   if (phone && history.state?.sb !== "new") history.pushState({ sb: "new" }, "");
   $("ns-localon").checked = local; localInfo = local ? null : localInfo; renderLocal(); if (local) loadLocal();
   $("ns-filter").value = ""; $("ns-name").value = ""; $("ns-prompt").value = ""; $("ns-error").textContent = "";
-  newStep("pick");
+  newStep("pick"); newProfile = ""; $("ns-profiles").hidden = true; $("ns-profiles").innerHTML = "";
   $("ns-folders").dataset.html = ""; $("ns-folders").innerHTML = `<div class="hint">Loading…</div>`;
   try {
     const res = await request("/api/folders", { cache: "no-store" }, 8000), d = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
     newFolders = d.folders || [];
-    renderFolders();
+    renderProfiles(); renderFolders();
   } catch (e) { $("ns-folders").innerHTML = `<div class="hint">Couldn't load the folders: ${esc(e.message)}</div>`; }
 }
 function closeNew({ fromHistory = false } = {}) {
@@ -2713,12 +2722,20 @@ function closeNew({ fromHistory = false } = {}) {
 }
 function newStep(step) {
   $("ns-pick").hidden = step !== "pick"; $("ns-form").hidden = step !== "form";
-  if (step === "form") { $("ns-folder").textContent = newFolders.find((f) => f.path === newCwd)?.label ?? short(newCwd); $("ns-name").placeholder = newCwd.split("/").pop(); $("ns-error").textContent = ""; }
+  if (step === "form") { const f = newFolders.find((f) => f.path === newCwd); $("ns-folder").textContent = (f?.label ?? short(newCwd)) + (f?.profile && f.profile !== "claude" ? ` (${f.profile} profile)` : ""); $("ns-name").placeholder = newCwd.split("/").pop(); $("ns-error").textContent = ""; }
+}
+/* Profile chips (All, claude, personal, …): only when the folders span more than one profile. The folder decides the
+   profile (config.profiles); the chip only filters, and the spawn sends the folder's profile so the server can check it. */
+function renderProfiles() {
+  const names = [...new Set(newFolders.map((f) => f.profile || "claude"))].sort((a, b) => (a === "claude" ? -1 : b === "claude" ? 1 : a.localeCompare(b)));
+  const box = $("ns-profiles");
+  box.hidden = names.length < 2;
+  box.innerHTML = ["", ...names].map((p) => `<button type="button" data-profile="${esc(p)}" class="${p === newProfile ? "on" : ""}">${p ? esc(p === "claude" ? "claude (work)" : p) : "All"}</button>`).join("");
 }
 function renderFolders() {
   const q = $("ns-filter").value.trim().toLowerCase(), box = $("ns-folders");
-  const list = newFolders.filter((f) => !q || f.label.toLowerCase().includes(q));
-  const html = list.map((f) => `<button type="button" class="nsf" data-path="${esc(f.path)}"><b>${esc(f.label.split("/").pop())}</b>${f.recent ? "<i>recent</i>" : ""}<span>${esc(f.label)}</span></button>`).join("")
+  const list = newFolders.filter((f) => (!q || f.label.toLowerCase().includes(q)) && (!newProfile || (f.profile || "claude") === newProfile));
+  const html = list.map((f) => `<button type="button" class="nsf" data-path="${esc(f.path)}"><b>${esc(f.label.split("/").pop())}${profileTag(f.profile)}</b>${f.recent ? "<i>recent</i>" : ""}<span>${esc(f.label)}</span></button>`).join("")
     || `<div class="hint">${q ? "No folder matches." : "No folders found."}</div>`;
   if (box.dataset.html !== html) { box.dataset.html = html; box.innerHTML = html; }
 }
@@ -2729,6 +2746,10 @@ loadLocal();
 $("ns-close").onclick = () => closeNew();
 $("ns-change").onclick = () => newStep("pick");
 $("ns-filter").addEventListener("input", renderFolders);
+$("ns-profiles").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-profile]"); if (!b) return;
+  newProfile = b.dataset.profile; renderProfiles(); renderFolders();
+});
 $("ns-folders").addEventListener("click", (e) => {
   const b = e.target.closest(".nsf"); if (!b) return;
   newCwd = b.dataset.path; newStep("form"); if (!phone) $("ns-prompt").focus();
@@ -2741,7 +2762,8 @@ $("ns-form").addEventListener("submit", async (e) => {
   btn.disabled = true; btn.textContent = "Starting…"; $("ns-error").textContent = "";
   try {
     const local = $("ns-localon").checked;
-    const r = await post("/api/spawn", { cwd: newCwd, name, prompt, ...(local ? { local: true } : {}) }, 90_000);
+    const profile = newFolders.find((f) => f.path === newCwd)?.profile;
+    const r = await post("/api/spawn", { cwd: newCwd, name, prompt, ...(profile ? { profile } : {}), ...(local ? { local: true } : {}) }, 90_000);
     closeNew();
     $("ns-done").textContent = `Started ${r.local ? "🦙 " : ""}${r.name} in ${$("ns-folder").textContent}. It shows up here once it's running (if Claude asks something first, like trusting the folder, a grey row says so).`;
     setTimeout(() => { if ($("ns-done").textContent.startsWith(`Started ${r.name} `)) $("ns-done").textContent = ""; }, 60_000);

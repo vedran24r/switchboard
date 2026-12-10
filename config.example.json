@@ -1,8 +1,8 @@
 {
   "blocked": ["~/work/client-a*", "~/work/client-b*"],
-  "profiles": { "~/GameProjects": "game" },
-  "configDirs": { "claude": "", "game": "~/.claude-game" },
-  "sendProfiles": ["claude", "game"],
+  "profiles": { "~/GameProjects": "game", "~/Personal": "personal" },
+  "configDirs": { "claude": "", "game": "~/.claude-game", "personal": "~/.claude-personal" },
+  "sendProfiles": ["claude", "game", "personal"],
   "maxLiveSpawned": 5,
   "remoteLogins": ["you@example.com"],
   "handoffTokens": 300000,
@@ -12,6 +12,7 @@
     { "match": "~/work/client-a*", "domain": "client", "icon": "🏥", "color": "#0d9488" },
     { "match": "~/work", "domain": "work", "icon": "💼", "color": "#2563eb" },
     { "match": "~/GameProjects", "domain": "game", "icon": "🎮", "color": "#16a34a" },
+    { "match": "~/Personal", "domain": "personal", "icon": "🧑", "color": "#db2777" },
     { "match": "~/Projects", "domain": "tools", "icon": "🛠️", "color": "#ea580c" },
     { "match": "~", "domain": "home", "icon": "🏠", "color": "#a16207" }
   ],

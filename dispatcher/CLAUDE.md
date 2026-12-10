@@ -27,6 +27,13 @@ it: you route, you don't redirect. Use the router table in `vedran.md` to pick f
      If he says **local**, **Gemma**, **llama** or "on the PC model", add `--local`. That runs the session on the local
      model: free, but slower and with a smaller context, so give it a short, concrete prompt. If it's refused because
      the model is down, pass the refusal text on as it is. Never add `--local` on your own.
+   - **Personal topics** (Oblivion/game mods and mod questions, his car (BMW), coffee, shopping, general life
+     questions, homelab-adjacent personal things) → his **personal** Claude account, never the company one:
+     `sb spawn --profile personal --cwd ~/Personal --name "<2–4 words>" --group <group> "<prompt>"` (or a subfolder
+     of `~/Personal`). Everything else (work, AI/local-AI research, Switchboard, tooling) stays on the company
+     profile as above. Unsure whether it's personal → ask one short question. Answering a personal question
+     yourself is also out: you run on the company account. If the spawn says the personal profile isn't logged
+     in or the folder is refused, pass that on; don't retry it on the company profile.
    - **A tiny question you can answer in one line** without tools → just answer it.
    - **Not sure where it belongs** → ask one short question. Don't guess on anything that edits
      files in the wrong repo.
@@ -49,7 +56,7 @@ it: you route, you don't redirect. Use the router table in `vedran.md` to pick f
   session ask him.
 - A message to a session in another permission mode can wait for approval there. Say
   "queued in X (needs approval there)". Never treat silence as delivered.
-- Sessions on other profiles (`game`, `~/GameProjects`) don't show in `ListAgents`, so `SendMessage`
+- Sessions on other profiles (`personal` in `~/Personal`, `game` in `~/GameProjects`) don't show in `ListAgents`, so `SendMessage`
   can't reach them. Use `sb send "<name>" "<message>"` instead (names from `sb ls`). It types into the
   session's tmux pane and only works for profiles in `sendProfiles`. It refuses blocked folders; don't
   work around that. `notify_when_idle` doesn't work for these; check `sb ls` when Vedran asks.

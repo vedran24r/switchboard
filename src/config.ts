@@ -99,6 +99,20 @@ export function profileFor(cwd: string, config: Config): string {
   return profile;
 }
 
+/**
+ * An explicitly asked-for profile (`sb spawn --profile`, the ＋ New profile filter) must be the one the folder maps to:
+ * the profile always follows the folder, so a personal session can't land in a work or client folder, or a work one in
+ * ~/Personal. Returns the profile to use.
+ */
+export function checkProfile(cwd: string, asked: string | undefined, config: Config): string {
+  const profile = profileFor(cwd, config);
+  const want = (asked ?? "").trim();
+  if (!want || want === profile) return profile;
+  if (!(want in config.configDirs)) throw new Error(`Unknown profile "${want}". Known: ${Object.keys(config.configDirs).join(", ")} (configDirs in ~/.switchboard/config.json).`);
+  const homes = Object.entries(config.profiles).filter(([, name]) => name === want).map(([prefix]) => prefix);
+  throw new Error(`PROFILE: ${cwd} runs on profile "${profile}", not "${want}".${homes.length ? ` ${want} sessions go in ${homes.join(" or ")}.` : ""}`);
+}
+
 export function isBlocked(cwd: string, config: Config): string | undefined {
   return config.blocked.find((rule) => {
     const p = expand(rule);

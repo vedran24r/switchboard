@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
-import { HOME, STATE_DIR, expand, isBlocked, loadConfig, profileFor, type Config } from "./config.ts";
+import { HOME, STATE_DIR, checkProfile, expand, isBlocked, loadConfig, type Config } from "./config.ts";
 import { localStatus } from "./local.ts";
 import { listSessions } from "./sessions.ts";
 import { OWN_TMUX, shQuote, uniqueName } from "./tmux.ts";
@@ -15,6 +15,8 @@ export interface SpawnRequest {
   group?: string;
   /** Run it on the local model (config.localModel.command) instead of Claude: always in our own tmux. */
   local?: boolean;
+  /** The profile you mean (e.g. "personal"). The folder decides (config.profiles); a mismatch is refused, never overridden. */
+  profile?: string;
 }
 
 export interface SpawnResult {
@@ -80,6 +82,7 @@ export async function spawnSession(req: SpawnRequest, config: Config = loadConfi
   const blocked = isBlocked(cwd, config);
   if (blocked) fail(`BLOCKED: ${cwd} matches "${blocked}" (other account / client data). Vedran starts these himself: cd ${cwd} && claude`);
 
+  const profile = checkProfile(cwd, req.profile, config);
   const live = listSessions(config);
   if (live.some((s) => s.name === name)) fail(`A live session is already called "${name}". Message it instead, or pick another name.`);
   const spawnedAlive = live.filter((s) => s.spawnedBy).length;
@@ -87,7 +90,6 @@ export async function spawnSession(req: SpawnRequest, config: Config = loadConfi
     fail(`LIMIT: ${spawnedAlive} Switchboard sessions are alive (max ${config.maxLiveSpawned}). Ask Vedran which to end, or raise maxLiveSpawned in ~/.switchboard/config.json.`);
   }
 
-  const profile = profileFor(cwd, config);
   if (req.local) {
     // Pocket can only start claude itself, so local sessions always go into our own tmux (typeable from the map).
     const lm = await localStatus(config);

@@ -712,6 +712,41 @@ test("new session from the page: spawnSession's guards answer (blocked, prompt, 
   });
 });
 
+test("personal profile: the folder decides (~/Personal → personal), --profile only checks; blocked first; listed in ＋ New", async () => {
+  const { checkProfile } = await import("../src/config.ts");
+  const { listFolders, startFromPage } = await import("../src/actions.ts");
+  const { execFileSync } = await import("node:child_process");
+  const { OWN_TMUX } = await import("../src/tmux.ts");
+  const cfg = { ...config, backend: "tmux" as const, profiles: { ...config.profiles, "~/Personal": "personal" }, configDirs: { ...config.configDirs, personal: "~/.claude-personal" } };
+  const mods = path.join(home, "Personal", "oblivion");
+  mkdirSync(mods, { recursive: true });
+  assert.equal(checkProfile(mods, "personal", cfg), "personal");
+  assert.equal(checkProfile(mods, undefined, cfg), "personal", "no --profile: the folder's");
+  assert.equal(checkProfile(fx.folders.a, "claude", cfg), "claude");
+  assert.throws(() => checkProfile(fx.folders.a, "personal", cfg), /PROFILE: .*alpha runs on profile "claude", not "personal"\. personal sessions go in ~\/Personal/);
+  assert.throws(() => checkProfile(fx.folders.game, "personal", cfg), /runs on profile "game"/);
+  assert.throws(() => checkProfile(mods, "claude", cfg), /runs on profile "personal", not "claude"/, "work never lands in ~/Personal either");
+  assert.throws(() => checkProfile(mods, "nope", cfg), /Unknown profile "nope"/);
+  // Blocked (client) folders are refused before the profile is even looked at, on every profile.
+  await assert.rejects(spawnSession({ cwd: fx.folders.client, name: "x", profile: "personal" }, cfg), /BLOCKED/);
+  await assert.rejects(spawnSession({ cwd: fx.folders.a, name: "x", profile: "personal" }, cfg), /PROFILE/);
+  await assert.rejects(startFromPage({ cwd: fx.folders.a, profile: "personal" }, cfg), (e: any) => e.status === 400 && /PROFILE/.test(e.message));
+  await withFakeClaude(async (log) => {
+    const r = await spawnSession({ cwd: "~/Personal/oblivion", name: "Mods", profile: "personal" }, cfg);
+    assert.equal(r.profile, "personal");
+    assert.equal(r.attach, "sb attach sb-personal-oblivion");
+    await waitFor(() => /cfg=/.test(log()));
+    assert.match(log(), new RegExp(`cfg=${home}/\\.claude-personal$`, "m"), "runs with the personal CLAUDE_CONFIG_DIR");
+  });
+  try { execFileSync("tmux", [...OWN_TMUX, "kill-session", "-t", "=sb-personal-oblivion:"], { stdio: "ignore" }); } catch {}
+  const folders = listFolders(cfg), of = (p: string) => folders.find((f) => f.path === p)?.profile;
+  assert.equal(of(path.join(home, "Personal")), "personal", "~/Personal itself is offered");
+  assert.equal(of(mods), "personal");
+  assert.equal(of(fx.folders.a), "claude");
+  assert.equal(of(fx.folders.game), "game");
+  assert.ok(!folders.some((f) => /client-x/.test(f.path)));
+});
+
 test("local model: status from /v1/models; spawn --local runs localModel.command in our own tmux, refused when off or down", async () => {
   const http = await import("node:http");
   const { chmodSync, readFileSync: read, rmSync } = await import("node:fs");

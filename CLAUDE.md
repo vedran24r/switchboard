@@ -216,3 +216,9 @@ fix it first, or say what's failing. Destructive git (force-push, reset --hard, 
   `content` ends "Original prompt: …") and puts the text back in the input box. `readChat` makes it `role: "blocked"`
   (never drawn as a row); `settlePending` marks the pending bubble `blocked` with the reason. Resend presses Enter
   (`/api/session/key`): typing the text again would double it. Shape captured 2026-11-18 (2.1.316, block-once hook).
+- Personal profile (2026-12-10): `~/Personal` → `personal` → `~/.claude-personal` (his personal Claude plan; setup and
+  login in `docs/personal-profile.md`). The folder always decides the profile (`profileFor`); `sb spawn --profile P` and
+  the page's `profile` field only go through `checkProfile` (config.ts), which refuses a mismatch (PROFILE), so a personal
+  session can't start in a work/client folder or vice versa. Blocked is checked first. ＋ New lists `config.profiles` roots
+  (and their children) with each folder's `profile`, and shows profile chips when 2+ profiles appear. Rows tag non-claude
+  profiles (`profileTag`, an `<em>`: `.nsf > i` is the "recent" mark).

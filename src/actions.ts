@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { HOME, STATE_DIR, expand, isBlocked, loadConfig, type Config } from "./config.ts";
+import { HOME, STATE_DIR, expand, isBlocked, loadConfig, profileFor, type Config } from "./config.ts";
 import { GoneError, isDispatcher, sayTo } from "./dispatcher.ts";
 import { TRUST_PROMPT } from "./asks.ts";
 import { listSessions, type Session } from "./sessions.ts";
@@ -26,7 +26,7 @@ function findSession(sessionId: string, config: Config): Session {
 /** Folders whose immediate children are offered when starting a session (only the ones that exist). */
 export const PROJECT_ROOTS = ["Projects", "WebstormProjects", "GameProjects"];
 
-export interface Folder { path: string; label: string; recent: boolean }
+export interface Folder { path: string; label: string; recent: boolean; profile: string }
 
 const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
 
@@ -45,8 +45,11 @@ export function listFolders(config: Config = loadConfig()): Folder[] {
   } catch {}
   recent.sort((a, b) => b.at - a.at);
   const children: { path: string; at: number }[] = [];
-  for (const root of PROJECT_ROOTS) {
-    const dir = path.join(HOME, root);
+  // Folders that pick a profile (config.profiles, e.g. ~/Personal → personal) are offered too, themselves and their children.
+  const projectRoots = PROJECT_ROOTS.map((root) => path.join(HOME, root));
+  const profileRoots = Object.keys(config.profiles).map(expand).filter((p) => (p + "/").startsWith(HOME + "/") && !projectRoots.includes(p));
+  for (const p of profileRoots) if (isDir(p)) children.push({ path: p, at: statSync(p).mtimeMs });
+  for (const dir of [...projectRoots, ...profileRoots]) {
     let names: string[] = [];
     try { names = readdirSync(dir); } catch { continue; }
     for (const name of names) {
@@ -62,7 +65,7 @@ export function listFolders(config: Config = loadConfig()): Folder[] {
     for (const { path: p } of list) {
       if (seen.has(p) || p === dispatcherDir || !(p + "/").startsWith(HOME + "/") || isBlocked(p, config) || !isDir(p)) continue;
       seen.add(p);
-      out.push({ path: p, label: "~" + p.slice(HOME.length), recent: isRecent });
+      out.push({ path: p, label: "~" + p.slice(HOME.length), recent: isRecent, profile: profileFor(p, config) });
     }
   }
   return out.slice(0, 300);
@@ -72,7 +75,7 @@ export function listFolders(config: Config = loadConfig()): Folder[] {
  * "＋ New" on the map or phone: a folder, an optional name and a first prompt, through spawnSession and all its guards.
  * Without a name the session is named after the folder (with -2, -3… while a live one already has that name).
  */
-export async function startFromPage(body: { cwd?: unknown; name?: unknown; prompt?: unknown; local?: unknown }, config: Config = loadConfig()): Promise<SpawnResult> {
+export async function startFromPage(body: { cwd?: unknown; name?: unknown; prompt?: unknown; local?: unknown; profile?: unknown }, config: Config = loadConfig()): Promise<SpawnResult> {
   const cwd = String(body.cwd ?? "").trim(), prompt = String(body.prompt ?? "");
   // Control characters (a pasted newline) never go into a name.
   let name = String(body.name ?? "").replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 60);
@@ -84,7 +87,7 @@ export async function startFromPage(body: { cwd?: unknown; name?: unknown; promp
     for (let n = 2; live.has(name); n++) name = `${base}-${n}`;
   }
   try {
-    return await spawnSession({ cwd, name, prompt, local: body.local === true }, config);
+    return await spawnSession({ cwd, name, prompt, local: body.local === true, ...(typeof body.profile === "string" ? { profile: body.profile } : {}) }, config);
   } catch (error: any) {
     throw Object.assign(error, { status: error.status ?? 400 }); // a guard said no: show its text as it is
   }
