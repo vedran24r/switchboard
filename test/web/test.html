@@ -1286,6 +1286,7 @@ const HELPERS = () => {
       if (n.down) return Promise.reject(new TypeError("Failed to fetch"));
       // Lost response: the request reaches the "server", the answer never comes back.
       if (n.lose && String(url) === "/api/say") return Promise.reject(new TypeError("network changed"));
+      if (n.stuck && String(url) === "/api/say") return Promise.resolve(new Response(JSON.stringify({ error: "Switchboard is stuck on a startup settings dialog. Answer it first (sb attach switchboard), then Retry." }), { status: 500 }));
       if (String(url) === "/api/say") return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }));
       return window.__real(url, opts);
     };
@@ -1330,6 +1331,17 @@ const HELPERS = () => {
     const ids = __net.calls.filter((c) => c.url === "/api/say").map((c) => JSON.parse(c.body).id);
     T.eq([first, p.status, ids.length, ids[0] === ids[1]], ["failed", "sent", 2, true], "lost response");
     pendingSays.length = 0; renderChat(state.dispatcher); localStorage.removeItem("sb-outbox");
+    return "ok";
+  });
+  await check("dispatcher stuck on a startup dialog: the message fails with the reason, and isn't retried by itself", P, async () => {
+    __net.stuck = true; __net.calls.length = 0;
+    const p = { text: "restore my sessions", at: Date.now(), status: "sending" }; pendingSays.push(p); await deliver(p);
+    const r = { status: p.status, net: p.net, why: /startup settings dialog/.test(p.error) };
+    setOnline(false); setOnline(true); retryUnsent(); await T.sleep(300);
+    r.tries = __net.calls.filter((c) => c.url === "/api/say").length;
+    r.shown = /startup settings dialog/.test(document.body.textContent);
+    T.eq(r, { status: "failed", net: false, why: true, tries: 1, shown: true }, "stuck dialog");
+    __net.stuck = false; pendingSays.length = 0; renderChat(state.dispatcher); localStorage.removeItem("sb-outbox");
     return "ok";
   });
   await check("offline: a recording made with no connection is kept and transcribed when it's back", P, async () => {

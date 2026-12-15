@@ -25,6 +25,27 @@ export interface Ask { kind: "permission" | "question"; options: AskOption[]; no
  * Until it's answered the session isn't in the registry.
  */
 export const TRUST_PROMPT = /trust this folder|Adding a new directory:/i;
+/**
+ * Claude Code's startup InvalidSettingsDialog: "Settings Warning" (rules it skipped, e.g. a remote managed `mcp__*` allow;
+ * `❯ 1. Continue / 2. Fix with Claude / 3. Exit and fix manually`) or "Settings Error" (whole files skipped). Neither
+ * has an "Enter to confirm" footer.
+ */
+export const SETTINGS_WARNING = /^\s*Settings Warning\s*$/m;
+const SETTINGS_DIALOG = /^\s*Settings (Warning|Error)\s*$/m;
+
+/**
+ * A startup dialog (trust/add-dir prompt, Settings Warning/Error) is what a pane shows: one of them in its last 25 lines
+ * and no input box (a `❯` line right under a rule). Text typed into one is lost and its Enter answers the dialog, so
+ * `say()` refuses instead. The input-box check keeps a reply that merely mentions "trust this folder" from blocking it.
+ */
+export function startupDialogOnScreen(screen: string): "trust" | "settings" | undefined {
+  const lines = screen.replace(/\x1b\[[0-9;]*m/g, "").split("\n").map((l) => l.trimEnd());
+  while (lines.length && !lines[lines.length - 1]) lines.pop();
+  const isRule = (l: string) => /^[─━]{8,}/.test(l.trim());
+  if (lines.some((l, i) => i > 0 && /^❯(?:[\s\u00a0]|$)/.test(l) && isRule(lines[i - 1]))) return;
+  const tail = lines.slice(-25).join("\n");
+  return TRUST_PROMPT.test(tail) ? "trust" : SETTINGS_DIALOG.test(tail) ? "settings" : undefined;
+}
 
 const clean = (s: string) => s.replace(/[*_`]/g, "").replace(/\s+/g, " ").trim();
 /** Button text: at most `n` characters, cut at a word. */

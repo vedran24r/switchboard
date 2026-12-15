@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from "
 import path from "node:path";
 import { HOME, STATE_DIR, expand, isBlocked, loadConfig, profileFor, type Config } from "./config.ts";
 import { GoneError, isDispatcher, sayTo } from "./dispatcher.ts";
-import { TRUST_PROMPT } from "./asks.ts";
+import { SETTINGS_WARNING, TRUST_PROMPT } from "./asks.ts";
 import { listSessions, type Session } from "./sessions.ts";
 import { spawnSession, startInOwnTmux, type SpawnResult } from "./spawn.ts";
 import { socketFor, uniqueName } from "./tmux.ts";
@@ -159,9 +159,8 @@ export interface TrustWait { name: string; tmux: string; cwd: string; profile: s
 // TRUST_PROMPT (asks.ts): "trust this folder" and the --add-dir "Adding a new directory" prompt.
 const IMPORTS_PROMPT = /Allow external CLAUDE\.md file imports/i;
 const STARTUP_DIALOG = /Enter to confirm/i;
-// Claude Code's InvalidSettingsDialog, warning flavour: "❯ 1. Continue / 2. Fix with Claude / 3. Exit and fix manually".
-// Continue = start with the invalid values skipped (they're already ignored). "Settings Error" (files skipped) stays "other".
-const SETTINGS_WARNING = /^\s*Settings Warning\s*$/m;
+// SETTINGS_WARNING (asks.ts): Continue = start with the invalid values skipped (they're already ignored). "Settings Error"
+// (files skipped) stays "other".
 const ON_CONTINUE = /❯\s*1\.\s*Continue\s*$/m;
 const tmuxOf = (attach: unknown) => String(attach ?? "").match(/(?:attach -t|sb attach) (\S+)$/)?.[1];
 const tmuxAlive = (tmux: string) => {
