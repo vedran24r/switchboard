@@ -1466,3 +1466,54 @@ test("dispatcher: say() refuses while a startup dialog (Settings Warning, trust 
     try { execFileSync("tmux", [...OWN_TMUX, "kill-session", "-t", "=switchboard:"], { stdio: "ignore" }); } catch {}
   }
 });
+
+test("input box leftovers: typing onto one is refused; Discard clears exactly that text; Handoff clears a hook-blocked one", async () => {
+  const { sayTo, clearInput } = await import("../src/dispatcher.ts");
+  const { startHandoff } = await import("../src/handoff.ts");
+  const { OWN_TMUX } = await import("../src/tmux.ts");
+  const { execFileSync } = await import("node:child_process");
+  const { mkdirSync, writeFileSync, readFileSync, rmSync } = await import("node:fs");
+  // A registered session in our own tmux whose pane is a tiny fake of Claude's input box (backspace, Enter = submit).
+  const sid = "dddddddd-0000-4000-8000-00000000d1af", tmux = "sb-claude-drafty", cwd = fx.folders.a;
+  const proj = path.join(home, ".claude", "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-")); mkdirSync(proj, { recursive: true });
+  const transcript = path.join(proj, `${sid}.jsonl`);
+  const blockedLine = { type: "system", uuid: "blk-1", timestamp: new Date().toISOString(), promptSubmitEnding: { ending: { kind: "blocked_by_hook", reason: "Context guard: idle" } }, content: "UserPromptSubmit operation blocked by hook:\nContext guard\nOriginal prompt: start the local AI on PC" };
+  writeFileSync(transcript, JSON.stringify(blockedLine) + "\n");
+  const cleanTranscript = () => rmSync(transcript, { force: true });
+  const reg = path.join(home, ".claude", "sessions", "Drafty.json");
+  writeFileSync(reg, JSON.stringify({ pid: process.pid, sessionId: sid, cwd, kind: "interactive", name: "Drafty", status: "idle", tmux: `${tmux}:@1.%1`, startedAt: Date.now(), updatedAt: Date.now() - 1000, statusUpdatedAt: Date.now() - 1000, transcriptPath: transcript }));
+  const submits = path.join(home, "drafty-submits.txt"), fake = path.join(home, "fake-input.mjs");
+  writeFileSync(fake, `import fs from "node:fs"; let d = process.argv[2] || ""; const rule = "─".repeat(40);
+const draw = () => process.stdout.write("\\x1b[2J\\x1b[H⏺ earlier reply\\n" + rule + "\\n❯ " + d + "\\n" + rule + "\\n");
+process.stdin.setRawMode(true); draw();
+process.stdin.on("data", (b) => { for (const c of b) { if (c === 0x7f || c === 8) d = d.slice(0, -1); else if (c === 13) { fs.appendFileSync(${JSON.stringify(submits)}, "SUBMIT:" + d + "\\n"); d = ""; } else d += String.fromCharCode(c); } draw(); });`);
+  execFileSync("tmux", [...OWN_TMUX, "new-session", "-d", "-s", tmux, "-x", "100", "-y", "20", process.execPath, fake, "start the local AI on PC"]);
+  const pane = () => execFileSync("tmux", [...OWN_TMUX, "capture-pane", "-p", "-t", `=${tmux}:`], { encoding: "utf8" });
+  const subs = () => (existsSync(submits) ? readFileSync(submits, "utf8") : "");
+  try {
+    const { listSessions } = await import("../src/sessions.ts");
+    assert.ok(listSessions(config).some((x) => x.sessionId === sid), "fake session registered");
+    await waitFor(() => /❯ start the local AI/.test(pane()));
+    await assert.rejects(sayTo(sid, ".", config), (e: any) => e.status === 409 && /unsent text.*start the local AI/.test(e.message));
+    assert.equal(subs(), "", "nothing glued on or sent");
+    await assert.rejects(clearInput(sid, "something else", config), (e: any) => e.status === 409 && /something else now/.test(e.message));
+    assert.deepEqual(await clearInput(sid, "start the local AI on PC", config), { cleared: true });
+    assert.deepEqual(await clearInput(sid, "start the local AI on PC", config), { cleared: false }, "already empty");
+    await sayTo(sid, "hello", config);
+    await waitFor(() => /SUBMIT:hello/.test(subs()));
+    // Handoff straight after a block: the blocked prompt (the transcript's last line) is cleared, then /handoff typed.
+    execFileSync("tmux", [...OWN_TMUX, "send-keys", "-t", `=${tmux}:`, "-l", "--", "start the local AI on PC"]);
+    await waitFor(() => /❯ start the local AI/.test(pane()));
+    await startHandoff(sid, config);
+    await waitFor(() => /SUBMIT:\/handoff/.test(subs()));
+    assert.doesNotMatch(subs(), /local AI/, "the blocked text was cleared, not sent");
+    // Text that isn't the blocked prompt (typed in the terminal) still stops the handoff.
+    execFileSync("tmux", [...OWN_TMUX, "send-keys", "-t", `=${tmux}:`, "-l", "--", "my own draft"]);
+    await waitFor(() => /❯ my own draft/.test(pane()));
+    rmSync(path.join(fx.state, "handoff-jobs.json"), { force: true });
+    await assert.rejects(startHandoff(sid, config), (e: any) => e.status === 409 && /unsent text/.test(e.message));
+  } finally {
+    try { execFileSync("tmux", [...OWN_TMUX, "kill-session", "-t", `=${tmux}:`], { stdio: "ignore" }); } catch {}
+    rmSync(reg, { force: true }); cleanTranscript(); rmSync(path.join(fx.state, "handoff-jobs.json"), { force: true });
+  }
+});

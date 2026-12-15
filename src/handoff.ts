@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { STATE_DIR, isBlocked, loadConfig, type Config } from "./config.ts";
-import { GoneError, isDispatcher, sayTo } from "./dispatcher.ts";
+import { GoneError, clearInput, isDispatcher, readChat, sayTo } from "./dispatcher.ts";
+import { inputDraft } from "./asks.ts";
 import { listSessions, type Session } from "./sessions.ts";
 import { socketFor } from "./tmux.ts";
 
@@ -74,7 +75,14 @@ export async function startHandoff(sessionId: string, config: Config = loadConfi
   if (!s.tmux) throw refuse(`${s.name} doesn't run in tmux, so it can't be handed off from here. Take it over first.`, 409);
   if (s.state === "working") throw refuse(`${s.name} is working. Hand it off when it's done.`, 409);
   if (s.state === "needs-you") throw refuse(`${s.name} is waiting on you. Answer it first, then hand it off.`, 409);
-  const draft = paneDraft(tmuxName(s));
+  let draft = paneDraft(tmuxName(s));
+  // The context guard blocks a prompt and says "/handoff" is cheaper; the blocked text then sits in the box. That exact
+  // text (it's in the transcript) is cleared first, so Handoff works straight after a block.
+  const blocked = draft && readChat(s.transcript, s.cwd, 40).chat.findLast((c) => c.role === "blocked" || c.role === "you");
+  if (blocked?.role === "blocked" && blocked.text.replace(/\s+/g, "") === draft.replace(/\s+/g, "")) {
+    await clearInput(s.sessionId, blocked.text, config);
+    draft = paneDraft(tmuxName(s));
+  }
   if (draft) throw refuse(`${s.name} has unsent text in its input box (“${draft.length > 60 ? draft.slice(0, 60) + "…" : draft}”). Send or clear it first, then hand it off.`, 409);
   const jobs = listHandoffs();
   if (jobs.some((j) => active(j) && j.pid === s.pid && j.tmux === tmuxName(s))) throw refuse(`${s.name} is already being handed off.`, 409);
@@ -147,22 +155,7 @@ export async function autoHandoffTick(config: Config = loadConfig()): Promise<vo
   }
 }
 
-/**
- * Text sitting unsent in Claude Code's input box, from `capture-pane -e`: the `❯` line right under a rule, down to the
- * next rule. Claude's own grey suggestion is drawn dim (ESC[2m) and doesn't count. Typing /handoff onto a draft would
- * send "<draft>/handoff" as one ordinary message (2026-12-09), so the handoff waits for an empty box.
- */
-export function inputDraft(ansi: string): string {
-  const lines = ansi.split("\n"), plain = (l: string) => l.replace(/\x1b\[[0-9;]*m/g, "");
-  const isRule = (l: string) => /^[─━]{8,}/.test(plain(l).trim());
-  for (let i = lines.length - 1; i > 0; i--) {
-    if (!/^❯(?:[\s\u00a0]|$)/.test(plain(lines[i])) || !isRule(lines[i - 1])) continue;
-    const parts: string[] = [];
-    for (let k = i; k < lines.length && !isRule(lines[k]); k++) parts.push(k === i ? lines[k].replace(/^.*?❯/, "") : lines[k]);
-    return parts.join("\n").replace(/\x1b\[2m[\s\S]*?(?:\x1b\[(?:0|22)?m|$)/g, "").replace(/\x1b\[[0-9;]*m/g, "").replace(/\u00a0/g, " ").trim();
-  }
-  return "";
-}
+export { inputDraft };
 
 function paneDraft(tmux: string): string {
   try { return inputDraft(execFileSync("tmux", [...socketFor(tmux), "capture-pane", "-e", "-p", "-t", `=${tmux}:`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })); }

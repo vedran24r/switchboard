@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, statSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { HOME, STATE_DIR, expand, isBlocked, loadConfig, type Config } from "./config.ts";
-import { TRUST_PROMPT, captureScreen, permissionKeys, startupDialogOnScreen } from "./asks.ts";
+import { TRUST_PROMPT, captureScreen, inputDraft, permissionKeys, startupDialogOnScreen } from "./asks.ts";
 import { listSessions, readTail, type Session } from "./sessions.ts";
 
 /**
@@ -137,7 +137,23 @@ export const POCKET_NAME = /^(pk|ro)-[a-z0-9._-]+$/;
 /** The target isn't there any more: retrying can't help. The map shows it without a Retry button. */
 export class GoneError extends Error { gone = true; }
 
-async function typeInto(target: { name: string; pocket: boolean }, text: string, config: Config) {
+const tmuxSocket = (target: { pocket: boolean }) => (target.pocket ? ["-L", "pocket"] : OWN_TMUX);
+/** What sits unsent in a pane's input box ("" when it's empty, or no input box is drawn, e.g. a picker is up). */
+function draftOf(target: { name: string; pocket: boolean }): string {
+  try { return inputDraft(execFileSync("tmux", [...tmuxSocket(target), "capture-pane", "-e", "-p", "-t", `=${target.name}:`], QUIET)); }
+  catch { return ""; } // can't read it: typing will say what's wrong
+}
+const clip60 = (t: string) => (t.length > 60 ? t.slice(0, 60) + "…" : t);
+const noSpace = (t: string) => t.replace(/\s+/g, "");
+
+/**
+ * Typed text lands after whatever is already in the input box, so a leftover (a prompt a hook put back, something typed in
+ * the terminal) and the new message would go out as one (2026-12-15: a blocked prompt + "." went out together at full
+ * price). Refuse instead; the page's Discard (clearInput) or Resend deals with the leftover.
+ */
+async function typeInto(target: { name: string; pocket: boolean }, text: string, config: Config, who = "That session") {
+  const draft = draftOf(target);
+  if (draft) throw refuse(`${who} has unsent text in its input box (“${clip60(draft)}”), and this would be added onto it. Resend or Discard that message first, or clear it in the Terminal view.`, 409);
   if (target.pocket && POCKET_NAME.test(target.name) && (await pocketUp(config))) {
     await pocket(config, `/api/sessions/${encodeURIComponent(target.name)}/send`, { text, submit: true, id: `sb-${Date.now()}` });
     return;
@@ -164,7 +180,7 @@ export async function say(text: string, config: Config = loadConfig()): Promise<
   const dialog = startupDialogOnScreen(screen(target));
   if (dialog === "trust") throw new Error("Switchboard is waiting at a trust prompt. Press Trust it above, then Retry.");
   if (dialog) throw new Error(`Switchboard is stuck on a startup settings dialog. Answer it first (sb attach ${target.name}), then Retry.`);
-  await typeInto(target, text, config);
+  await typeInto(target, text, config, "Switchboard");
 }
 
 /** Talking to one session directly (the bubble popup). Only sessions living in tmux can be typed into. */
@@ -176,7 +192,28 @@ export async function sayTo(sessionId: string, text: string, config: Config = lo
   if (isDispatcher(s)) throw new Error("Talk to Switchboard in the main chat");
   if (quick && isBlocked(s.cwd, config)) throw new Error("Quick replies are off for this folder (blocked). Answer it in its own terminal.");
   if (!s.tmux) throw new Error(`${s.name} doesn't run in tmux, so it can't be typed into from here. Open it in a terminal.`);
-  await typeInto({ name: s.tmux.split(":")[0], pocket: s.tmux.startsWith("pk-") }, text, config);
+  await typeInto({ name: s.tmux.split(":")[0], pocket: s.tmux.startsWith("pk-") }, text, config, s.name);
+}
+
+/**
+ * Discard on a message a hook refused: Claude Code put its text back in the session's input box, so clear it there too.
+ * Only when the box still holds exactly that text (spaces ignored: the box wraps), else it's someone's newer typing and
+ * stays. Backspaces only (Ctrl+C on an empty box would start exiting). Works for Switchboard itself too (sessionId of
+ * the dispatcher): it only removes text the page typed. Never for blocked folders.
+ */
+export async function clearInput(sessionId: string, expected: string, config: Config = loadConfig()): Promise<{ cleared: boolean }> {
+  const s = listSessions(config).find((x) => x.sessionId === sessionId);
+  if (!s) throw new GoneError("That session isn't running any more");
+  if (isBlocked(s.cwd, config)) throw refuse("Off for this folder (blocked). Clear it in its own terminal.", 403);
+  if (!s.tmux) throw refuse(`${s.name} doesn't run in tmux, so its input box can't be cleared from here.`, 409);
+  const target = { name: s.tmux.split(":")[0], pocket: s.tmux.startsWith("pk-") };
+  const draft = draftOf(target);
+  if (!draft) return { cleared: false };
+  if (noSpace(draft) !== noSpace(expected)) throw refuse(`${s.name}'s input box holds something else now (“${clip60(draft)}”), so it was left alone. Clear it in the Terminal view.`, 409);
+  execFileSync("tmux", [...tmuxSocket(target), "send-keys", "-t", `=${target.name}:`, "-N", String(draft.length + 4), "BSpace"], QUIET);
+  for (let i = 0; i < 10 && draftOf(target); i++) await new Promise((r) => setTimeout(r, 100));
+  if (draftOf(target)) throw refuse(`Couldn't clear ${s.name}'s input box. Clear it in the Terminal view.`, 409);
+  return { cleared: true };
 }
 
 /**

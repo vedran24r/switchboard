@@ -230,3 +230,8 @@ fix it first, or say what's failing. Destructive git (force-push, reset --hard, 
   `startupDialogOnScreen` (asks.ts: trust/add-dir or Settings Warning/Error in the last 25 lines and no input box) sees one; the
   error fails the bubble (not `.net`, so no auto-retry). `dispatcherFeed.startupDialog` drives the header/notice. Spawned
   sessions on it already get a `kind: "settings"` row with Continue (`startupPrompt`).
+- Input box leftovers (2026-12-15): a hook-blocked prompt stays in the box; Discard used to drop only the bubble, and the
+  next message (".") was typed onto it, so both went out at full price. Now `typeInto` refuses (409) while `inputDraft`
+  (moved to asks.ts) sees text in the box; Discard on a `blocked` bubble posts `/api/session/clear` (`clearInput`: only
+  when the box holds exactly that text, spaces ignored; BSpace × n, never Ctrl+C); `startHandoff` clears the box itself
+  when it holds the transcript's last blocked prompt. Unit test drives a tiny fake input box (node, raw stdin) in own tmux.

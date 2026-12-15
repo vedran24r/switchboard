@@ -7,7 +7,7 @@ import { sessionChanges, sessionDiff } from "./changes.ts";
 import { loadConfig } from "./config.ts";
 import { autoApproveTick, listAuto, setAuto } from "./auto.ts";
 import { autoHandoffTick, handoffTick, listAutoHandoff, listHandoffs, setAutoHandoff, startHandoff } from "./handoff.ts";
-import { acceptTrust, dispatcherFeed, isDispatcher, pressKey, say, sayTo, sessionChat, sessionScreen, startDispatcher } from "./dispatcher.ts";
+import { acceptTrust, clearInput, dispatcherFeed, isDispatcher, pressKey, say, sayTo, sessionChat, sessionScreen, startDispatcher } from "./dispatcher.ts";
 import { localStatus } from "./local.ts";
 import { listSessions } from "./sessions.ts";
 import { answerPicker } from "./picker.ts";
@@ -110,8 +110,9 @@ export function serve(port = loadConfig().port) {
         if (url.pathname === "/api/say") return json(200, await typeOnce(body.id, () => say(String(body.text ?? ""))));
         // Typing into a session (popup reply, quick replies) only from the map page in a browser: a command-line
         // client (curl, the dispatcher's shell) sends no Origin header, so it can't press these for Vedran.
-        if (url.pathname === "/api/session/say" || url.pathname === "/api/session/key") {
+        if (url.pathname === "/api/session/say" || url.pathname === "/api/session/key" || url.pathname === "/api/session/clear") {
           if (!req.headers.origin) return json(403, { error: "only from the map page" });
+          if (url.pathname === "/api/session/clear") return json(200, await clearInput(String(body.sessionId ?? ""), String(body.text ?? "")));
           if (url.pathname === "/api/session/key") return json(200, { ok: (await pressKey(String(body.sessionId ?? ""), String(body.key ?? "")), true) });
           return json(200, await typeOnce(body.id, () => sayTo(String(body.sessionId ?? ""), String(body.text ?? ""), undefined, { quick: !!body.quick })));
         }

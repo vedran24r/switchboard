@@ -647,6 +647,31 @@ const HELPERS = () => {
       return "ok";
     } finally { window.fetch = real; popup.pending.length = 0; select(null); }
   });
+  await check("blocked by a hook: Discard also clears its text from the session's input box (kept, with why, if that fails)", A, async () => {
+    const real = window.fetch, clears = []; let fail = true;
+    window.fetch = (u, o) => {
+      if (String(u) === "/api/session/clear") {
+        clears.push(JSON.parse(o.body));
+        return Promise.resolve(fail ? new Response(JSON.stringify({ error: "Beta's input box holds something else now" }), { status: 409 }) : new Response("{\"cleared\":true}", { headers: { "content-type": "application/json" } }));
+      }
+      return real(u, o);
+    };
+    try {
+      const n = T.node("Beta"); select(n.s.sessionId);
+      const p = { text: "start the local AI", at: Date.now(), status: "sending", ...toSession(n.s.sessionId, "Beta"), send: async () => {}, busy: () => false };
+      popup.pending.push(p); await deliver(p); p.typedAt -= 10_000;
+      renderPopupChat([...popup.chat, { id: "blk-2", role: "blocked", text: "start the local AI", reason: "Context guard", at: p.typedAt + 2000 }]);
+      const line = () => popup.log.els.get(`pending-${p.at}`);
+      line().querySelector("[data-discard]").click(); await T.sleep(150);
+      const r = { kept: popup.pending.includes(p), why: /didn't clear its input box: Beta's input box holds something else/.test(p.error) };
+      fail = false; line().querySelector("[data-discard]").click();
+      for (let i = 0; i < 20 && popup.pending.includes(p); i++) await T.sleep(50);
+      r.gone = !popup.pending.includes(p);
+      r.clears = clears.map((c) => [c.sessionId === n.s.sessionId, c.text]);
+      T.eq(r, { kept: true, why: true, gone: true, clears: [[true, "start the local AI"], [true, "start the local AI"]] }, "discard blocked");
+      return "ok";
+    } finally { window.fetch = real; popup.pending.length = 0; select(null); }
+  });
   await check("not delivered: the error names the session and why; no Retry when it has ended", A, async () => {
     const n = T.node("Compacted"); select(n.s.sessionId);
     const gone = { text: "both 1", at: Date.now(), status: "sending", ...toSession(n.s.sessionId, "ABC-12"),

@@ -276,3 +276,20 @@ export function parsePicker(screen: string): PickerScreen | undefined {
   }
   return { tabs, title, review: title === "Review your answers", rows, answers, incomplete: rest.some((l) => /not answered all questions/.test(l)), ...(cut ? { cut } : {}) };
 }
+
+/**
+ * Text sitting unsent in Claude Code's input box, from `capture-pane -e`: the `❯` line right under a rule, down to the
+ * next rule. Claude's own grey suggestion is drawn dim (ESC[2m) and doesn't count. Typing /handoff onto a draft would
+ * send "<draft>/handoff" as one ordinary message (2026-12-09), so the handoff waits for an empty box.
+ */
+export function inputDraft(ansi: string): string {
+  const lines = ansi.split("\n"), plain = (l: string) => l.replace(/\x1b\[[0-9;]*m/g, "");
+  const isRule = (l: string) => /^[─━]{8,}/.test(plain(l).trim());
+  for (let i = lines.length - 1; i > 0; i--) {
+    if (!/^❯(?:[\s\u00a0]|$)/.test(plain(lines[i])) || !isRule(lines[i - 1])) continue;
+    const parts: string[] = [];
+    for (let k = i; k < lines.length && !isRule(lines[k]); k++) parts.push(k === i ? lines[k].replace(/^.*?❯/, "") : lines[k]);
+    return parts.join("\n").replace(/\x1b\[2m[\s\S]*?(?:\x1b\[(?:0|22)?m|$)/g, "").replace(/\x1b\[[0-9;]*m/g, "").replace(/\u00a0/g, " ").trim();
+  }
+  return "";
+}

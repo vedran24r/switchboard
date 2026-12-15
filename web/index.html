@@ -1232,6 +1232,19 @@ async function resendBlocked(p) {
   finally { p.delivering = false; }
   p.redraw(); saveOutbox();
 }
+// Discard a message a hook refused: its text is back in the session's input box, so clear it there too (the server only
+// does that while the box holds exactly this text). Without it, the next message was typed onto it and both went out.
+async function discardBlocked(list, p, id) {
+  const sid = p.to || state.dispatcher?.sessionId;
+  if (p.delivering) return;
+  p.delivering = true;
+  try { if (sid) await post("/api/session/clear", { sessionId: sid, text: p.text }); }
+  catch (e) { if (!e.gone) { p.error = `${p.error}\nDiscard didn't clear its input box: ${e.message}`; p.delivering = false; p.redraw(); return; } }
+  p.delivering = false;
+  list.splice(list.indexOf(p), 1);
+  for (const st of allLogs) st.drop?.(id);
+  p.redraw?.(); saveOutbox();
+}
 const findPending = (id) => [[pendingSays, pendingSays.find((x) => `pending-${x.at}` === id)], [popup.pending, popup.pending?.find((x) => `pending-${x.at}` === id)]].find(([, p]) => p);
 // Retry or discard a message that failed or was never picked up.
 document.addEventListener("click", (e) => {
@@ -1242,6 +1255,7 @@ document.addEventListener("click", (e) => {
   if (resend) return resendBlocked(hit[1]);
   const [list, p] = hit;
   if (retry) return deliver(p);
+  if (p.status === "blocked") return discardBlocked(list, p, discard);
   list.splice(list.indexOf(p), 1);
   for (const st of allLogs) st.drop?.(discard);
   p.redraw?.(); saveOutbox();
