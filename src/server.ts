@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { checkAccess, sameOrigin } from "./access.ts";
-import { endSession, listFolders, renameSession, startFromPage, takeOver, trustSession, waitingForTrust } from "./actions.ts";
+import { autoTrustTick, endSession, listFolders, renameSession, startFromPage, takeOver, trustSession, waitingForTrust } from "./actions.ts";
 import { sessionChanges, sessionDiff } from "./changes.ts";
 import { loadConfig } from "./config.ts";
 import { autoApproveTick, listAuto, setAuto } from "./auto.ts";
@@ -212,7 +212,7 @@ export function serve(port = loadConfig().port) {
   // tests (they drive /api/session/auto and the fixtures directly). One pass at a time, so a slow tmux can't pile up.
   if (process.env.SWITCHBOARD_TEST !== "1") {
     let running = false;
-    setInterval(async () => { if (running) return; running = true; try { await autoApproveTick(); } catch {} try { await handoffTick(); } catch {} try { await autoHandoffTick(); } catch {} finally { running = false; } }, 1500).unref();
+    setInterval(async () => { if (running) return; running = true; try { autoTrustTick(); } catch {} try { await autoApproveTick(); } catch {} try { await handoffTick(); } catch {} try { await autoHandoffTick(); } catch {} finally { running = false; } }, 1500).unref();
   }
   return server;
 }

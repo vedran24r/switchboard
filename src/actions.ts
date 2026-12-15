@@ -235,3 +235,30 @@ export function trustSession(tmux: string, config: Config = loadConfig()): { tru
   execFileSync("tmux", [...socketFor(tmux), "send-keys", "-t", `=${tmux}:`, "Down", "Enter"]);
   return { trusted: w.name };
 }
+
+// Per tmux name, the prompt title last auto-trusted and when: capture-pane still shows the dialog for a moment after the
+// keys, and a second Down, Enter there could land on whatever comes next.
+const autoTrusted = new Map<string, { title: string; at: number }>();
+const AUTO_TRUST_LOG = () => path.join(STATE_DIR, "auto-trust.log");
+
+/**
+ * Auto trust (config `autoTrust`, default on): a session Switchboard itself started that sits at "trust this folder" or
+ * the --add-dir "Adding a new directory" prompt gets Trust it pressed, so it starts without a click. Only kind "trust":
+ * imports, settings and other dialogs still wait for Vedran. Blocked folders never show up in waitingForTrust. Each
+ * press is logged to auto-trust.log. Driven by the same 1.5 s interval as auto approve.
+ */
+export function autoTrustTick(config: Config = loadConfig()): string[] {
+  if (!config.autoTrust) return [];
+  const now = Date.now(), done: string[] = [];
+  for (const [t, v] of autoTrusted) if (now - v.at > 15_000) autoTrusted.delete(t);
+  for (const w of waitingForTrust(config)) {
+    if (w.kind !== "trust" || autoTrusted.get(w.tmux)?.title === w.title) continue;
+    try {
+      execFileSync("tmux", [...socketFor(w.tmux), "send-keys", "-t", `=${w.tmux}:`, "Down", "Enter"]);
+      autoTrusted.set(w.tmux, { title: w.title, at: now });
+      done.push(w.tmux);
+      try { mkdirSync(STATE_DIR, { recursive: true }); appendFileSync(AUTO_TRUST_LOG(), JSON.stringify({ at: now, name: w.name, tmux: w.tmux, cwd: w.cwd, title: w.title }) + "\n"); } catch {}
+    } catch { /* tmux gone: next tick */ }
+  }
+  return done;
+}

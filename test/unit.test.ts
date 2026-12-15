@@ -921,6 +921,12 @@ test("trust prompt: a spawned session waiting at it is listed (not when blocked 
     assert.deepEqual(trustSession("sb-claude-alpha-9", config), { trusted: "Alpha new" });
     await waitFor(() => existsSync(keys) && readFileSync(keys, "utf8").length > 0);
     assert.match(readFileSync(keys, "utf8"), /\x1b(\[|O)B/, "Down arrow sent");
+    // Auto trust: off → nothing; on → only the unblocked one, once per prompt, logged.
+    const { autoTrustTick } = await import("../src/actions.ts");
+    assert.deepEqual(autoTrustTick({ ...config, autoTrust: false }), []);
+    assert.deepEqual(autoTrustTick({ ...config, autoTrust: true }), ["sb-claude-alpha-9"]);
+    assert.deepEqual(autoTrustTick({ ...config, autoTrust: true }), [], "pressed once per prompt");
+    assert.match(readFileSync(path.join(fx.state, "auto-trust.log"), "utf8"), /sb-claude-alpha-9/);
   } finally {
     for (const t of ["sb-claude-alpha-9", "sb-claude-client-x-9"]) try { execFileSync("tmux", [...OWN_TMUX, "kill-session", "-t", `=${t}:`], { stdio: "ignore" }); } catch {}
     writeFileSync(log, before);

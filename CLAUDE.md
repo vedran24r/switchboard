@@ -222,3 +222,6 @@ fix it first, or say what's failing. Destructive git (force-push, reset --hard, 
   session can't start in a work/client folder or vice versa. Blocked is checked first. ＋ New lists `config.profiles` roots
   (and their children) with each folder's `profile`, and shows profile chips when 2+ profiles appear. Rows tag non-claude
   profiles (`profileTag`, an `<em>`: `.nsf > i` is the "recent" mark).
+- Auto trust (`autoTrustTick`, actions.ts; config `autoTrust`, default on, 2026-12-15): kind "trust" rows (trust this folder,
+  the uploads --add-dir prompt) get Down, Enter from the 1.5 s interval, once per prompt title per 15 s, logged to
+  `auto-trust.log`. Only spawns Switchboard logged and unblocked folders (it reuses `waitingForTrust`); imports/settings/other still wait.

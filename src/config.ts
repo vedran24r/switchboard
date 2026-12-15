@@ -28,6 +28,8 @@ export interface Config {
   handoffTokens: number;
   /** Auto handoff (a session's ↻ Auto toggle): hand it off once it's over handoffTokens and idle this many minutes. */
   autoHandoffIdleMinutes: number;
+  /** Answer "trust this folder" / "Adding a new directory" by itself on sessions Switchboard started (autoTrustTick). */
+  autoTrust: boolean;
   /** An idle session with no activity for this many hours counts as stale. */
   staleHours: number;
   port: number;
@@ -66,6 +68,7 @@ const DEFAULTS: Config = {
   contextWindow: 1_000_000,
   handoffTokens: 300_000,
   autoHandoffIdleMinutes: 5,
+  autoTrust: true,
   staleHours: 4,
   port: 8790,
   remoteLogins: [],
