@@ -1440,3 +1440,29 @@ test("handoff: unsent text in the input box blocks it (Claude's dim suggestion d
     }, { "pk-claude-drafty": box("\x1b[2mRead the handoff\x1b[0m") });
   } finally { rmSync(transcript, { force: true }); rmSync(note, { force: true }); writeFileSync(path.join(fx.state, "handoff-jobs.json"), "[]"); }
 });
+
+test("dispatcher: say() refuses while a startup dialog (Settings Warning, trust prompt) is on its screen", async () => {
+  const { startupDialogOnScreen } = await import("../src/asks.ts");
+  const { say } = await import("../src/dispatcher.ts");
+  const { OWN_TMUX } = await import("../src/tmux.ts");
+  const { execFileSync } = await import("node:child_process");
+  const WARN = "Settings Warning\n\nremote managed settings\n └ permissions.allow: Invalid permission rule \"mcp__*\" was skipped\n\n❯ 1. Continue\n  2. Fix with Claude\n  3. Exit and fix manually\n";
+  const RULE = "─".repeat(40);
+  assert.equal(startupDialogOnScreen(WARN), "settings");
+  assert.equal(startupDialogOnScreen("Settings Error\n\nFiles with errors are skipped entirely\n❯ 1. Exit and fix manually\n"), "settings");
+  assert.equal(startupDialogOnScreen("Adding a new directory: ~/.switchboard/uploads\n❯ No, exit\n  Yes, add it\n"), "trust");
+  // A reply that only mentions the prompt, with the input box below it: not a dialog.
+  assert.equal(startupDialogOnScreen(`⏺ If it asks "Do you trust this folder?", press Trust it.\n\n${RULE}\n❯ \n${RULE}\n  ⏵⏵ auto mode on\n`), undefined);
+  assert.equal(startupDialogOnScreen(`⏺ Done.\n${RULE}\n❯ \n${RULE}\n`), undefined);
+  // The dispatcher's own tmux (fixture's dispatcher has none, so say() falls back to the "switchboard" session) shows the warning.
+  const keys = path.join(home, "say-keys.txt");
+  execFileSync("tmux", [...OWN_TMUX, "new-session", "-d", "-s", "switchboard", "sh", "-c", `printf 'Settings Warning\\n\\nremote managed settings\\n\\342\\235\\257 1. Continue\\n  2. Fix with Claude\\n  3. Exit and fix manually\\n'; stty -echo; cat > ${keys}`]);
+  try {
+    await waitFor(() => { try { return /Exit and fix/.test(execFileSync("tmux", [...OWN_TMUX, "capture-pane", "-p", "-t", "=switchboard:"], { encoding: "utf8" })); } catch { return false; } });
+    await assert.rejects(say("hello there", config), /startup settings dialog.*sb attach switchboard/);
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(existsSync(keys) ? readFileSync(keys, "utf8") : "", "", "nothing typed into the dialog");
+  } finally {
+    try { execFileSync("tmux", [...OWN_TMUX, "kill-session", "-t", "=switchboard:"], { stdio: "ignore" }); } catch {}
+  }
+});

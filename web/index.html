@@ -1162,12 +1162,14 @@ const permHtml = (ask) => `${ask.tool ? `<b>${esc(ask.tool)}</b>` : ""}${ask.det
 function renderDispatcher(d) {
   const notice = { html: "" };
   $("sdot").className = "sdot " + (d.running ? d.state || "" : "");
-  $("status").textContent = !d.running ? "not running" : d.needsTrust ? "waiting for first-run trust prompt" :
+  $("status").textContent = !d.running ? "not running" : d.needsTrust ? "waiting for first-run trust prompt" : d.startupDialog ? "waiting at a startup dialog" :
     `${d.state === "working" ? "routing…" : d.state === "needs-you" ? "needs you" : "listening"} · ${Math.round(d.contextTokens / 1000)}k context${d.attach ? " · " + d.attach : ""}`;
   if (!d.running) {
     notice.html = `The dispatcher isn't running.<br><button onclick="startDispatcher(this)">Start Switchboard</button>`;
   } else if (d.needsTrust) {
     notice.html = `Claude asks whether to trust Switchboard's own folders (<code>~/.switchboard/dispatcher</code> on first run, <code>~/.switchboard/uploads</code> each start).<br><button onclick="trust(this)">Trust it</button>`;
+  } else if (d.startupDialog) {
+    notice.html = `Switchboard is stuck on Claude's startup settings dialog (a settings rule was skipped). Messages can't reach it until it's answered: <code>${esc(d.attach)}</code>`;
   } else if (d.ask?.options?.length) {
     // Its own permission dialog: answered here with a click (presses the option's number in its terminal).
     notice.html = `Switchboard asks for permission: ${permHtml(d.ask)}<br>${d.ask.options.map((o) =>

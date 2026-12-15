@@ -225,3 +225,8 @@ fix it first, or say what's failing. Destructive git (force-push, reset --hard, 
 - Auto trust (`autoTrustTick`, actions.ts; config `autoTrust`, default on, 2026-12-15): kind "trust" rows (trust this folder,
   the uploads --add-dir prompt) get Down, Enter from the 1.5 s interval, once per prompt title per 15 s, logged to
   `auto-trust.log`. Only spawns Switchboard logged and unblocked folders (it reuses `waitingForTrust`); imports/settings/other still wait.
+- Settings Warning on the dispatcher (2026-12-15, 2.1.334, a remote managed `mcp__*` allow rule skipped): the dialog has no
+  "Enter to confirm" footer and swallows typed text (the Enter picked Continue, the page said "Sent"). `say()` now refuses while
+  `startupDialogOnScreen` (asks.ts: trust/add-dir or Settings Warning/Error in the last 25 lines and no input box) sees one; the
+  error fails the bubble (not `.net`, so no auto-retry). `dispatcherFeed.startupDialog` drives the header/notice. Spawned
+  sessions on it already get a `kind: "settings"` row with Continue (`startupPrompt`).

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, statSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { HOME, STATE_DIR, expand, isBlocked, loadConfig, type Config } from "./config.ts";
-import { TRUST_PROMPT, captureScreen, permissionKeys } from "./asks.ts";
+import { TRUST_PROMPT, captureScreen, permissionKeys, startupDialogOnScreen } from "./asks.ts";
 import { listSessions, readTail, type Session } from "./sessions.ts";
 
 /**
@@ -159,6 +159,11 @@ export async function say(text: string, config: Config = loadConfig()): Promise<
   if (!text) throw new Error("Say something first");
   const target = tmuxTarget(listSessions(config).find(isDispatcher));
   if (!target) throw new Error("The dispatcher isn't running. Start it first.");
+  // A startup dialog swallows typed text and its Enter answers the dialog, while the page would say "Sent" (2026-12-15:
+  // a Settings Warning on 2.1.334 ate a message). Refuse, so the bubble shows "failed" with what to do.
+  const dialog = startupDialogOnScreen(screen(target));
+  if (dialog === "trust") throw new Error("Switchboard is waiting at a trust prompt. Press Trust it above, then Retry.");
+  if (dialog) throw new Error(`Switchboard is stuck on a startup settings dialog. Answer it first (sb attach ${target.name}), then Retry.`);
   await typeInto(target, text, config);
 }
 
@@ -271,8 +276,12 @@ export function dispatcherFeed(config: Config = loadConfig()) {
   const sessions = listSessions(config);
   const me = sessions.find(isDispatcher);
   const target = tmuxTarget(me);
-  const feed = { running: !!me || !!target, state: me?.state, sessionId: me?.sessionId, ask: me?.ask, needsTrust: false, contextTokens: me?.contextTokens ?? 0, attach: "", chat: [] as ChatLine[], routes: [] as Route[] };
-  if (target && !me) feed.needsTrust = TRUST_PROMPT.test(screen(target));
+  const feed = { running: !!me || !!target, state: me?.state, sessionId: me?.sessionId, ask: me?.ask, needsTrust: false, startupDialog: false, contextTokens: me?.contextTokens ?? 0, attach: "", chat: [] as ChatLine[], routes: [] as Route[] };
+  if (target && !me) {
+    const shown = screen(target);
+    feed.needsTrust = TRUST_PROMPT.test(shown);
+    feed.startupDialog = !feed.needsTrust && startupDialogOnScreen(shown) === "settings";
+  }
   if (target) feed.attach = target.pocket ? `pocket attach ${target.name}` : `sb attach ${target.name}`;
   if (!me?.transcript || !existsSync(me.transcript)) return feed;
 
