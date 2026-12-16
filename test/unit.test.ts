@@ -847,11 +847,35 @@ test("take over: claude --resume <id> in our tmux, in its folder, with its profi
     execFileSync("tmux", [...OWN_TMUX, "kill-session", "-t", `=${r.tmux}:`]);
   });
   await withExtraSession({ configDir: ".claude-game", name: "Loot", cwd: fx.folders.game }, async (id) => {
+    // Its transcript sits in another project folder (the session changed directory): still a conversation to resume.
+    const moved = path.join(home, ".claude-game", "projects", "-elsewhere");
+    mkdirSync(moved, { recursive: true });
+    writeFileSync(path.join(moved, `${id}.jsonl`), "{}\n");
     await withFakeClaude(async (log) => {
       const r = takeOver(id, config);
       assert.match(r.tmux, /^sb-game-zomb/);
       await waitFor(() => /cfg=/.test(log()));
       assert.match(log(), new RegExp(`\\[--resume\\]\\n\\[${id}\\][\\s\\S]*cfg=${home}/\\.claude-game$`, "m"), "game profile's config dir");
+    });
+  });
+});
+
+test("take over a session nobody typed into yet: started fresh under the same id (--resume would exit: no conversation), and its row becomes the tmux one", async () => {
+  const { takeOver } = await import("../src/actions.ts");
+  const { OWN_TMUX } = await import("../src/tmux.ts");
+  const { execFileSync } = await import("node:child_process");
+  await withExtraSession({ configDir: ".claude", name: "Untouched", cwd: fx.folders.a }, async (id) => {
+    await withFakeClaude(async (log) => {
+      const r = takeOver(id, config);
+      try {
+        await waitFor(() => /cfg=/.test(log()));
+        assert.match(log(), new RegExp(`^\\[--session-id\\]\\n\\[${id}\\]\\n\\[-n\\]\\n\\[Untouched\\]\\n\\[--add-dir\\]`));
+        assert.doesNotMatch(log(), /--resume/);
+        // What Claude Code registers once the startup prompts are answered: the same id, now in tmux.
+        await withExtraSession({ configDir: ".claude", name: "Untouched copy", cwd: fx.folders.a, sessionId: id, tmux: `${r.tmux}:@1.%1` }, async () => {
+          assert.deepEqual(listSessions(config).filter((s) => s.sessionId === id).map((s) => s.tmux), [`${r.tmux}:@1.%1`], "one row, typeable");
+        });
+      } finally { try { execFileSync("tmux", [...OWN_TMUX, "kill-session", "-t", `=${r.tmux}:`], { stdio: "ignore" }); } catch {} }
     });
   });
 });

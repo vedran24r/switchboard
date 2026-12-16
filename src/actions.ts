@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { HOME, STATE_DIR, expand, isBlocked, loadConfig, profileFor, type Config } from "./config.ts";
 import { GoneError, isDispatcher, sayTo } from "./dispatcher.ts";
@@ -121,11 +121,20 @@ export function endSession(sessionId: string, config: Config = loadConfig()): { 
   return { ended: name };
 }
 
+/** Whether Claude Code has saved anything for this session: in its folder's project dir, or another one (its cwd changed). */
+function hasConversation(s: Session): boolean {
+  if (existsSync(s.transcript)) return true;
+  const projects = path.dirname(path.dirname(s.transcript));
+  try { return readdirSync(projects).some((d) => existsSync(path.join(projects, d, `${s.sessionId}.jsonl`))); } catch { return false; }
+}
+
 /**
  * Take over: a session started outside tmux (plain `claude`) can only be read from here. This resumes its conversation
  * (`claude --resume <id>`) in our own tmux, in its folder and with its profile's CLAUDE_CONFIG_DIR, so it can be typed
  * into. The original terminal should be closed first: two processes appending to one transcript mix it up (the page's
  * confirm says so). Never in blocked folders.
+ * A session nobody has typed into yet has no transcript, and `--resume` on it exits with "No conversation found" once the
+ * startup prompts are answered. That one is started fresh under the same id (and name), so it still replaces its row.
  */
 export function takeOver(sessionId: string, config: Config = loadConfig()): { tmux: string; attach: string } {
   const s = findSession(sessionId, config);
@@ -141,7 +150,7 @@ export function takeOver(sessionId: string, config: Config = loadConfig()): { tm
   const pending = recentSpawns().find((e) => e.takeover === s.sessionId && tmuxAlive(e.tmux));
   if (pending) throw refuse(`${s.name} is already being taken over in ${pending.tmux}: press Trust it on its grey row, or sb attach ${pending.tmux}.`, 409);
   const tname = uniqueName(s.profile, s.cwd);
-  startInOwnTmux(tname, s.cwd, configDir, ["--resume", s.sessionId], [], config);
+  startInOwnTmux(tname, s.cwd, configDir, hasConversation(s) ? ["--resume", s.sessionId] : ["--session-id", s.sessionId, "-n", s.name], [], config);
   // Logged like a spawn, so a trust prompt it stops at shows as a grey "Trust it" row (waitingForTrust).
   mkdirSync(STATE_DIR, { recursive: true });
   appendFileSync(path.join(STATE_DIR, "spawned.jsonl"), JSON.stringify({ name: s.name, backend: "tmux", profile: s.profile, cwd: s.cwd, attach: `sb attach ${tname}`, takeover: s.sessionId, at: Date.now() }) + "\n");

@@ -161,6 +161,8 @@ fix it first, or say what's failing. Destructive git (force-push, reset --hard, 
   Take over is `claude --resume <id>` (not `--fork-session` like Pocket's), so the confirm tells you to close the original
   first; its CLAUDE_CONFIG_DIR is `configDirs[profile]`, else the registry's own dir (unset for `~/.claude`). Browser tests stub
   `/api/session/takeover` (the real one would start a real claude); the tmux wrapper logs `kill-session` for `-L pocket`.
+  A session with no transcript yet (opened, never typed into) is started with `--session-id <id> -n <name>` instead: `--resume`
+  exits with "No conversation found" right after the startup prompts, the tmux session closes and the row says Take over again.
 - Changes view (`src/changes.ts`): `git --no-optional-locks -c core.fsmonitor=false` (a session may be committing; no repo
   hooks), status paths are relative to the repo root, so diff from `rev-parse --show-toplevel`. `file` must equal a path
   status returned, else 404. Untracked = `diff --no-index /dev/null` (exits 1 on a difference). Blocked → 403 before git.
