@@ -10,6 +10,9 @@ Vedran is the only developer here and wants every change live everywhere right a
 after a change passes `npm test`, commit on `main` and `git push origin main`, then restart the map
 (`launchctl kickstart -k gui/$UID/ai.switchboard.map`) so the running page has it too. Don't push a red test run;
 fix it first, or say what's failing. Destructive git (force-push, reset --hard, deleting branches) still needs his OK.
+When a task (even a pasted brief that says "don't merge") asks for a branch + PR: open it, then merge it yourself once
+`npm test` is green (`GH_TOKEN=$(gh auth token -u vedran24r) gh pr merge N --merge --delete-branch`; the active gh account is
+the work one), pull main and restart the map. He said so 2026-12-16: "always merge switchboard stuff".
 
 ## How it works / how to run
 - `src/sessions.ts`: live sessions from `<config dir>/sessions/<pid>.json` (Claude Code's own registry,
