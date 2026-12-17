@@ -4,7 +4,7 @@ import path from "node:path";
 import { HOME, STATE_DIR, expand, isBlocked, loadConfig, profileFor, type Config } from "./config.ts";
 import { GoneError, isDispatcher, sayTo } from "./dispatcher.ts";
 import { SETTINGS_WARNING, TRUST_PROMPT } from "./asks.ts";
-import { listSessions, type Session } from "./sessions.ts";
+import { listSessions, processesOf, type Session } from "./sessions.ts";
 import { spawnSession, startInOwnTmux, type SpawnResult } from "./spawn.ts";
 import { socketFor, uniqueName } from "./tmux.ts";
 
@@ -107,18 +107,41 @@ export async function renameSession(sessionId: string, name: unknown, config: Co
 /** tmux sessions End may close: ours (sb-*, `tmux -L switchboard`) and Pocket's (pk-*, `tmux -L pocket`). Nothing else. */
 export const ENDABLE = /^(sb|pk)-[A-Za-z0-9._-]+$/;
 
-/** End: kills the session's tmux session (Claude Code exits; its conversation stays resumable). sb-* and pk-* only. */
-export function endSession(sessionId: string, config: Config = loadConfig()): { ended: string } {
-  const s = findSession(sessionId, config);
-  if (!s.tmux) throw refuse(`${s.name} doesn't run in tmux: end it in its own terminal.`, 409);
-  const name = s.tmux.split(":")[0];
-  if (!ENDABLE.test(name)) throw refuse(`"${name}" isn't a Switchboard (sb-*) or Pocket (pk-*) session, so it isn't ended from here.`, 403);
+/**
+ * Asks a claude outside tmux to exit (SIGTERM: it leaves cleanly and its terminal is back at the shell). Only when the
+ * process started exactly when the registry says (`procStart`, UTC), so a reused pid is never signalled.
+ */
+function stopProcess(p: { pid: number; procStart?: string }): boolean {
+  const same = (t: string) => t.trim().replace(/\s+/g, " ");
   try {
-    execFileSync("tmux", [...socketFor(name), "kill-session", "-t", `=${name}:`], { stdio: ["ignore", "ignore", "pipe"] });
-  } catch {
-    throw new GoneError(`${s.name}'s tmux session isn't there any more`);
+    const started = execFileSync("ps", ["-o", "lstart=", "-p", String(p.pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C", TZ: "UTC" }, stdio: ["ignore", "pipe", "ignore"] });
+    if (!p.procStart || same(started) !== same(p.procStart)) return false;
+    process.kill(p.pid, "SIGTERM");
+    return true;
+  } catch { return false; }
+}
+
+/**
+ * End: closes the session everywhere it runs, or its row would fall back to the copy that's left. Its tmux session is
+ * killed (sb-* and pk-* only) and a claude in a plain terminal (never taken over, or the original of a takeover) is asked
+ * to exit. The conversation stays resumable. `left`: copies it couldn't close.
+ */
+export function endSession(sessionId: string, config: Config = loadConfig()): { ended: string; left?: number } {
+  const s = findSession(sessionId, config);
+  const name = s.tmux?.split(":")[0];
+  if (name && !ENDABLE.test(name)) throw refuse(`"${name}" isn't a Switchboard (sb-*) or Pocket (pk-*) session, so it isn't ended from here.`, 403);
+  if (!name && s.kind === "bg") throw refuse(`${s.name} is a background session: end it with claude stop.`, 409);
+  if (name) {
+    try {
+      execFileSync("tmux", [...socketFor(name), "kill-session", "-t", `=${name}:`], { stdio: ["ignore", "ignore", "pipe"] });
+    } catch {
+      throw new GoneError(`${s.name}'s tmux session isn't there any more`);
+    }
   }
-  return { ended: name };
+  const plain = processesOf(sessionId).filter((p) => !p.tmux && p.kind !== "bg");
+  const left = plain.filter((p) => !stopProcess(p)).length;
+  if (!name && left) throw refuse(`Couldn't confirm which process ${s.name} is: end it in its own terminal (/exit).`, 409);
+  return { ended: name ?? s.name, ...(left ? { left } : {}) };
 }
 
 /** Whether Claude Code has saved anything for this session: in its folder's project dir, or another one (its cwd changed). */

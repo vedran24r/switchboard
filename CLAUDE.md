@@ -160,6 +160,8 @@ push. He said so 2026-12-16 ("no need to open PRs, just directly push to main al
   The tmux spawn path is `startInOwnTmux` (spawn.ts), shared with take-over. Browser test port: `SWITCHBOARD_TEST_PORT`
   (8797 clashes when two worktrees run `npm test` at once).
 - Session actions (actions.ts): End kills only `ENDABLE` names (`sb-*` on `socketFor`, `pk-*` on `-L pocket`), via execFile args.
+  End also SIGTERMs every claude outside tmux with the same sessionId (`processesOf`), or a taken-over row falls back to the
+  original terminal and says Take over again. Only if `ps` (UTC) gives the registry's `procStart`, so a reused pid is never signalled.
   Take over is `claude --resume <id>` (not `--fork-session` like Pocket's), so the confirm tells you to close the original
   first; its CLAUDE_CONFIG_DIR is `configDirs[profile]`, else the registry's own dir (unset for `~/.claude`). Browser tests stub
   `/api/session/takeover` (the real one would start a real claude); the tmux wrapper logs `kill-session` for `-L pocket`.

@@ -2083,7 +2083,7 @@ function renderPopupInfo() {
   renderTools(s);
 }
 
-/* Session actions: Rename (types /rename <name>), End (closes its tmux session: sb-* and pk-* only, after a confirm) and
+/* Session actions: Rename (types /rename <name>), End (closes it everywhere it runs: its sb-* or pk-* tmux session and a claude in a plain terminal, after a confirm) and
    Take over (a session not in tmux is resumed in Switchboard's tmux, after a confirm that warns to close the original
    first). Only offered where they apply; the server checks everything again. */
 function renderActions(s) {
@@ -2103,7 +2103,7 @@ function renderActions(s) {
   // Auto handoff: the server hands it off by itself once it's over the limit and has sat idle for a few minutes.
   if (t && !s.askBlocked) b.push(`<button type="button" class="auto${autoHo ? " on" : ""}" data-act="autohandoff" aria-label="Auto handoff ${autoHo ? "on" : "off"}" title="${autoHo ? "Stop handing it off by itself" : `Hand it off by itself once it's over ${Math.round(state.handoffTokens / 1000)}k and idle for ${state.autoHandoffIdleMinutes ?? 5} min`}">⏱<span class="lbl"> Auto handoff ${autoHo ? "on" : "off"}</span></button>`);
   if (!t && !s.askBlocked && s.kind !== "bg") b.push(`<button type="button" data-act="takeover" title="Resume it in Switchboard's tmux so it can be typed into from here">Take over</button>`);
-  if (/^(sb|pk)-/.test(t)) b.push(`<button type="button" class="danger" data-act="end" title="Ends it: closes its tmux session">End</button>`);
+  if (t ? /^(sb|pk)-/.test(t) : s.kind !== "bg") b.push(`<button type="button" class="danger" data-act="end" title="Ends it: Claude Code exits everywhere this session is open">End</button>`);
   box.innerHTML = b.join("") + handoffLine(ho);
 }
 document.addEventListener("click", async (e) => {
@@ -2130,8 +2130,9 @@ document.addEventListener("click", async (e) => {
       const r = await post("/api/session/rename", { sessionId: s.sessionId, name });
       quickNote(`Typed /rename ${r.name}`);
     } else if (act === "end") {
-      if (!confirm(`End ${who}?\n\nIts tmux session is closed and Claude Code exits there. The conversation stays resumable (claude --resume).`)) return;
-      await post("/api/session/end", { sessionId: s.sessionId });
+      if (!confirm(`End ${who}?\n\nClaude Code exits everywhere this session is open, including a terminal window you started it in. Anything it's doing stops. The conversation stays resumable (claude --resume).`)) return;
+      const r = await post("/api/session/end", { sessionId: s.sessionId });
+      if (r.left) return quickNote(`Ended ${who} in tmux, but it's still open in another terminal: type /exit there.`, true);
       quickNote(`Ended ${who}`);
       closePopup();
     } else if (act === "auto") {

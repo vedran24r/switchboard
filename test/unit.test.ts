@@ -656,11 +656,11 @@ test("running agents: foreground until its result, background until its finish n
 });
 
 /** A live registry entry for one test only (this process's pid, so it counts as alive); removed afterwards. */
-async function withExtraSession(entry: { configDir: string; name: string; cwd: string; tmux?: string; kind?: string; status?: string; sessionId?: string; updatedAt?: number }, fn: (id: string) => Promise<void>) {
+async function withExtraSession(entry: { configDir: string; name: string; cwd: string; tmux?: string; kind?: string; status?: string; sessionId?: string; updatedAt?: number; pid?: number; procStart?: string }, fn: (id: string) => Promise<void>) {
   const { rmSync } = await import("node:fs");
   const file = path.join(home, entry.configDir, "sessions", `${entry.name}.json`), sessionId = entry.sessionId ?? `${entry.name.toLowerCase()}-1111-2222`;
   mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify({ pid: process.pid, sessionId, cwd: entry.cwd, kind: entry.kind ?? "interactive", name: entry.name, status: entry.status ?? "idle", tmux: entry.tmux, updatedAt: entry.updatedAt ?? Date.now() }));
+  writeFileSync(file, JSON.stringify({ pid: entry.pid ?? process.pid, procStart: entry.procStart, sessionId, cwd: entry.cwd, kind: entry.kind ?? "interactive", name: entry.name, status: entry.status ?? "idle", tmux: entry.tmux, updatedAt: entry.updatedAt ?? Date.now() }));
   try { await fn(sessionId); } finally { rmSync(file, { force: true }); }
 }
 
@@ -818,6 +818,44 @@ test("end: kill-session only for sb-* (our socket) and pk-* (Pocket's); anything
     assert.throws(() => endSession("no-such-session", config), (e: any) => e.gone === true);
     assert.equal(log(), before, "nothing refused reached tmux");
   });
+});
+
+test("end: also closes the claude in a plain terminal (alone, or the original of a takeover); never a process that isn't it", async () => {
+  const { endSession } = await import("../src/actions.ts");
+  const { spawn, execFileSync } = await import("node:child_process");
+  const fake = () => {
+    const child = spawn("sleep", ["60"], { stdio: "ignore" });
+    const exited = new Promise<string | null>((r) => child.on("exit", (_code, signal) => r(signal)));
+    const procStart = execFileSync("ps", ["-o", "lstart=", "-p", String(child.pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C", TZ: "UTC" } }).trim();
+    return { child, exited, pid: child.pid!, procStart };
+  };
+  const a = fake(), b = fake(), c = fake();
+  try {
+    await withFakeTmux(async (log) => {
+      await withExtraSession({ configDir: ".claude", name: "Plain", cwd: fx.folders.a, pid: a.pid, procStart: a.procStart }, async (id) => {
+        assert.deepEqual(endSession(id, config), { ended: "Plain" });
+        assert.equal(await a.exited, "SIGTERM");
+      });
+      await withExtraSession({ configDir: ".claude", name: "First", cwd: fx.folders.a, sessionId: "twice-1111-2222", pid: b.pid, procStart: b.procStart }, async (id) => {
+        await withExtraSession({ configDir: ".claude", name: "Taken", cwd: fx.folders.a, sessionId: id, tmux: "sb-claude-alpha:@1.%1" }, async () => {
+          assert.deepEqual(endSession(id, config), { ended: "sb-claude-alpha" });
+          assert.match(log(), /kill-session -t =sb-claude-alpha:/);
+          assert.equal(await b.exited, "SIGTERM", "the original too, or the row comes back as Take over");
+        });
+      });
+      // The pid now belongs to something else (its start time differs): never signalled, and it says so.
+      await withExtraSession({ configDir: ".claude", name: "Reused", cwd: fx.folders.a, sessionId: "reused-1111-2222", pid: c.pid, procStart: "Mon Jan  5 10:00:00 2026" }, async (id) => {
+        assert.throws(() => endSession(id, config), (e: any) => e.status === 409 && /own terminal/.test(e.message));
+        await withExtraSession({ configDir: ".claude", name: "Copy", cwd: fx.folders.a, sessionId: id, tmux: "sb-claude-alpha:@1.%1" }, async () => {
+          assert.deepEqual(endSession(id, config), { ended: "sb-claude-alpha", left: 1 });
+        });
+        assert.equal(c.child.exitCode ?? c.child.signalCode, null, "still running");
+      });
+      await withExtraSession({ configDir: ".claude", name: "Bg", cwd: fx.folders.a, kind: "bg" }, async (id) => {
+        assert.throws(() => endSession(id, config), (e: any) => e.status === 409 && /background/.test(e.message));
+      });
+    });
+  } finally { for (const p of [a, b, c]) p.child.kill("SIGKILL"); }
 });
 
 test("take over: claude --resume <id> in our tmux, in its folder, with its profile's config dir; refused when blocked or already in tmux", async () => {

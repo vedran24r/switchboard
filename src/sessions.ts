@@ -72,6 +72,23 @@ function alive(pid: number): boolean {
   }
 }
 
+/** Every live process holding this session: a taken-over one has two (the original terminal and its tmux copy). */
+export function processesOf(sessionId: string): { pid: number; tmux?: string; kind?: string; procStart?: string }[] {
+  const out: { pid: number; tmux?: string; kind?: string; procStart?: string }[] = [];
+  for (const { dir } of configDirs()) {
+    const registry = path.join(dir, "sessions");
+    if (!existsSync(registry)) continue;
+    for (const file of readdirSync(registry)) {
+      if (!file.endsWith(".json")) continue;
+      try {
+        const info = JSON.parse(readFileSync(path.join(registry, file), "utf8"));
+        if (info.sessionId === sessionId && Number.isInteger(info.pid) && info.pid > 1 && alive(info.pid)) out.push({ pid: info.pid, tmux: info.tmux ?? undefined, kind: info.kind, procStart: info.procStart });
+      } catch { /* being written, or gone: skip it */ }
+    }
+  }
+  return out;
+}
+
 const repoCache = new Map<string, string>();
 function repoRoot(cwd: string): string {
   if (repoCache.has(cwd)) return repoCache.get(cwd)!;
