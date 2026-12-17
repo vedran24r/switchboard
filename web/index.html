@@ -1095,6 +1095,11 @@ const mainLog = makeLog($("log"), $("newpill"));
  * pending line counts as delivered when a later "you" line *contains* it.
  */
 const squash = (t) => t.replace(/\s+/g, " ").trim();
+// Whether a transcript line is this message: spaces ignored (typing flattens line breaks, the box may wrap or turn spaces
+// into no-break ones), and a long message by its first 300 characters (2026-12-17: an 8 kB brief that clearly arrived
+// stayed "Not picked up yet").
+const noSpace = (t) => t.replace(/\s+/g, "");
+const sameMessage = (line, text) => { const a = noSpace(line), b = noSpace(text); return a.includes(b) || (b.length > 300 && a.includes(b.slice(0, 300))); };
 const COMMAND_MS = 15_000;
 const STALE_MS = 120_000;
 function settlePending(list, chat, busy) {
@@ -1103,8 +1108,10 @@ function settlePending(list, chat, busy) {
   const oldest = chat.reduce((m, c) => Math.min(m, c.at || Infinity), Infinity);
   for (let i = list.length - 1; i >= 0; i--) {
     const p = list[i];
-    if (p.typedAt && chat.length >= 40 && oldest > p.typedAt + 1000) { list.splice(i, 1); saveOutbox(); continue; }
-    if (chat.some((c) => (c.role === "you" || c.role === "shell") && c.at >= p.at - 5000 && squash(c.text).includes(squash(p.text)))) { list.splice(i, 1); saveOutbox(); continue; }
+    // Times from the transcript are the Mac's: compare them with serverAt (when the server started typing it) when we have it.
+    const sentAt = p.serverAt ?? p.typedAt;
+    if (sentAt && chat.length >= 40 && oldest > sentAt + 1000) { list.splice(i, 1); saveOutbox(); continue; }
+    if (chat.some((c) => (c.role === "you" || c.role === "shell") && c.at >= (p.serverAt ?? p.at) - 5000 && sameMessage(c.text, p.text))) { list.splice(i, 1); saveOutbox(); continue; }
     // Refused by a hook since it was last typed or resent: it's back in the input box, not on its way.
     const block = p.typedAt && chat.findLast((c) => c.role === "blocked" && c.at >= p.typedAt - 1000 && squash(c.text).includes(squash(p.text)));
     if (block) { if (p.status !== "blocked" && !p.delivering) { p.status = "blocked"; p.error = block.reason; } continue; }
@@ -1210,8 +1217,8 @@ async function deliver(p) {
   if (p.delivering) return; // a retry while the first try is still out
   p.delivering = true; p.status = "sending"; p.error = ""; p.net = false; p.redraw(); saveOutbox();
   try {
-    await p.send(p.text, p.id);
-    p.typedAt = Date.now();
+    const r = await p.send(p.text, p.id);
+    p.typedAt = Date.now(); if (Number.isFinite(r?.at)) p.serverAt = r.at;
     p.status = p.busy() ? "queued" : "sent";
   } catch (e) {
     p.status = "failed"; p.net = !!e.net; p.gone = !!e.gone;

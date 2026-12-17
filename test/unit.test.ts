@@ -402,11 +402,12 @@ test("typeOnce: a retry with the same id after a lost response types nothing twi
   const { typeOnce } = await import("../src/server.ts");
   let typedCount = 0;
   const type = async () => { typedCount++; };
-  assert.deepEqual(await typeOnce("msg-abc123", type), { ok: true });
-  assert.deepEqual(await typeOnce("msg-abc123", type), { ok: true, duplicate: true });
+  const first = await typeOnce("msg-abc123", type);
+  assert.deepEqual({ ...first, at: 0 }, { ok: true, at: 0 }); assert.ok(Math.abs(first.at - Date.now()) < 5000, "the Mac's time");
+  assert.deepEqual(await typeOnce("msg-abc123", type), { ok: true, at: first.at, duplicate: true }, "the retry gets the first try's time");
   assert.equal(typedCount, 1);
   await assert.rejects(typeOnce("msg-fail01", async () => { throw new Error("dispatcher not running"); }));
-  assert.deepEqual(await typeOnce("msg-fail01", type), { ok: true }, "failed first try isn't remembered");
+  assert.equal((await typeOnce("msg-fail01", type)).duplicate, undefined, "failed first try isn't remembered");
   await typeOnce(undefined, type); await typeOnce(undefined, type);
   assert.equal(typedCount, 4, "no id (curl, sb say): always typed");
 });

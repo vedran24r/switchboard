@@ -647,6 +647,20 @@ const HELPERS = () => {
       return "ok";
     } finally { window.fetch = real; popup.pending.length = 0; select(null); }
   });
+  await check("a long multi-line message is matched when it arrives (flattened, no-break spaces), even with the browser's clock ahead", A, async () => {
+    const n = T.node("Beta"); select(n.s.sessionId);
+    try {
+      const lines = Array.from({ length: 60 }, (_, i) => `    step ${i}: do the thing number ${i} and check it`);
+      const text = "Fix the End button.\n\n" + lines.join("\n") + "\n\nExpected: all pass.";
+      const p = { text, at: Date.now(), status: "sending", ...toSession(n.s.sessionId, "Beta"), send: async () => ({ ok: true, at: Date.now() - 60_000 }), busy: () => false };
+      popup.pending.push(p); await deliver(p);
+      p.at += 60_000; // the browser's clock is a minute ahead of the Mac's
+      const typed = text.replace(/[\x00-\x1f]+/g, " ").replace(/    /g, " \u00a0\u00a0 "); // as the transcript has it
+      renderPopupChat([...popup.chat, { id: "long-1", role: "you", text: typed, at: p.serverAt + 2000 }]);
+      T.eq([p.serverAt > 0, popup.pending.includes(p)], [true, false], "settled");
+      return "ok";
+    } finally { popup.pending.length = 0; select(null); }
+  });
   await check("blocked by a hook: Discard also clears its text from the session's input box (kept, with why, if that fails)", A, async () => {
     const real = window.fetch, clears = []; let fail = true;
     window.fetch = (u, o) => {

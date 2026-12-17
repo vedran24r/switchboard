@@ -241,3 +241,7 @@ push. He said so 2026-12-16 ("no need to open PRs, just directly push to main al
   (moved to asks.ts) sees text in the box; Discard on a `blocked` bubble posts `/api/session/clear` (`clearInput`: only
   when the box holds exactly that text, spaces ignored; BSpace × n, never Ctrl+C); `startHandoff` clears the box itself
   when it holds the transcript's last blocked prompt. Unit test drives a tiny fake input box (node, raw stdin) in own tmux.
+- Settling a sent message (2026-12-17: an 8 kB brief that arrived stayed "Not picked up yet"): `typeOnce` returns `at` (the
+  Mac's clock when typing started) and the page keeps it as `p.serverAt`, so transcript times are never compared with a
+  browser clock. Text matches with all whitespace removed (`sameMessage`; typing flattens newlines, the transcript can hold
+  no-break spaces), and a message over 300 chars by its first 300.

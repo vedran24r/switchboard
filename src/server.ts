@@ -31,13 +31,16 @@ let pulses: { id: string; at: number; names: string[]; kind: string }[] = [];
  * lost after the text was typed; the page then retries with the same id, and this makes sure it's typed once.
  */
 const typed = new Map<string, number>();
-export async function typeOnce(id: unknown, type: () => Promise<void>): Promise<{ ok: true; duplicate?: true }> {
+// `at`: when typing started, on this Mac's clock (the transcript's clock). The page compares transcript times with it, not
+// with its own Date.now(): a phone's clock can be seconds off, and then a delivered message stayed "Not picked up yet".
+export async function typeOnce(id: unknown, type: () => Promise<void>): Promise<{ ok: true; at: number; duplicate?: true }> {
   const key = typeof id === "string" && /^[\w-]{6,64}$/.test(id) ? id : "";
   for (const [k, at] of typed) if (Date.now() - at > 600_000) typed.delete(k);
-  if (key && typed.has(key)) return { ok: true, duplicate: true };
-  if (key) typed.set(key, Date.now());
+  if (key && typed.has(key)) return { ok: true, at: typed.get(key)!, duplicate: true };
+  const at = Date.now();
+  if (key) typed.set(key, at);
   try { await type(); } catch (error) { if (key) typed.delete(key); throw error; }
-  return { ok: true };
+  return { ok: true, at };
 }
 
 function readRaw(req: http.IncomingMessage, limit: number): Promise<Buffer> {
