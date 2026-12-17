@@ -1580,3 +1580,74 @@ process.stdin.on("data", (b) => { for (const c of b) { if (c === 0x7f || c === 8
     rmSync(reg, { force: true }); cleanTranscript(); rmSync(path.join(fx.state, "handoff-jobs.json"), { force: true });
   }
 });
+
+test("auto trust: Continue on a Settings Warning only about the organization's managed allow rules (spawns and Switchboard itself); nothing else", async () => {
+  const { managedAllowWarning } = await import("../src/asks.ts");
+  const { autoTrustTick } = await import("../src/actions.ts");
+  const { OWN_TMUX } = await import("../src/tmux.ts");
+  const { execFileSync } = await import("node:child_process");
+  const { appendFileSync, renameSync } = await import("node:fs");
+  // Real capture, Claude Code 2.1.347 (1upHealth's managed settings).
+  const MANAGED_WARNING = `${"─".repeat(60)}
+  Settings Warning
+
+  remote managed settings
+   └ permissions.allow: Invalid permission rule "mcp__*" was skipped: Wildcard tool name "mcp__*" is not supported in
+     allow rules. An allow pattern must name the scope it widens ? globs are permitted only in the tool position after
+     a literal mcp__<server>__ prefix. Deny and ask rules accept wildcards anywhere
+
+  The values listed above were skipped; the rest of the file is in effect.
+
+  ❯ 1. Continue
+    2. Fix with Claude
+    3. Exit and fix manually
+
+  enter to confirm · esc to cancel
+`;
+  const OWN_FILE = MANAGED_WARNING.replace("  remote managed settings\n", "  /Users/x/repo/.claude/settings.json\n");
+  assert.equal(managedAllowWarning(MANAGED_WARNING), true);
+  assert.equal(managedAllowWarning(MANAGED_WARNING.replace("\n\n  The values", "\n  /Users/x/repo/.claude/settings.json\n   └ permissions.allow: Invalid permission rule \"x\" was skipped\n\n  The values")), false, "your own file listed too");
+  assert.equal(managedAllowWarning(OWN_FILE), false, "only your own file");
+  assert.equal(managedAllowWarning(MANAGED_WARNING.replace("permissions.allow", "permissions.deny")), false, "a deny rule");
+  assert.equal(managedAllowWarning(MANAGED_WARNING.replace("❯ 1. Continue\n    2. Fix", "  1. Continue\n  ❯ 2. Fix")), false, "cursor on option 2");
+  assert.equal(managedAllowWarning(MANAGED_WARNING.replace("Settings Warning", "Settings Error")), false, "Settings Error");
+
+  // Real panes on the test socket: each shows a screen, then records what's typed.
+  const log = path.join(fx.state, "spawned.jsonl"), before = existsSync(log) ? readFileSync(log, "utf8") : "";
+  const reg = path.join(home, ".claude", "sessions", "Switchboard.json"), regAway = reg + ".away";
+  const panes: Record<string, string> = { "sb-claude-alpha-7": MANAGED_WARNING, "sb-claude-alpha-8": OWN_FILE, switchboard: MANAGED_WARNING };
+  const keysOf = (t: string) => path.join(home, `mw-keys-${t}.txt`);
+  const keys = (t: string) => (existsSync(keysOf(t)) ? readFileSync(keysOf(t), "utf8") : "");
+  for (const [t, screenText] of Object.entries(panes)) {
+    const file = path.join(home, `mw-screen-${t}.txt`); writeFileSync(file, screenText);
+    execFileSync("tmux", [...OWN_TMUX, "new-session", "-d", "-s", t, "-x", "150", "-y", "30", "sh", "-c", `cat ${file}; stty -echo; cat > ${keysOf(t)}`]);
+  }
+  const at = Date.now();
+  appendFileSync(log, [
+    { name: "Managed", cwd: fx.folders.a, profile: "claude", attach: "sb attach sb-claude-alpha-7", at },
+    { name: "Own file", cwd: fx.folders.a, profile: "claude", attach: "sb attach sb-claude-alpha-8", at },
+  ].map((e) => JSON.stringify(e)).join("\n") + "\n");
+  const pane = (t: string) => execFileSync("tmux", [...OWN_TMUX, "capture-pane", "-p", "-t", `=${t}:`], { encoding: "utf8" });
+  try {
+    await waitFor(() => Object.keys(panes).every((t) => /enter to confirm/.test(pane(t))));
+    assert.deepEqual(autoTrustTick({ ...config, autoTrust: false }), [], "off: nothing");
+    // Switchboard is registered (fixture): its tmux is left alone; the spawn with the managed warning gets Enter.
+    assert.deepEqual(autoTrustTick({ ...config, autoTrust: true }), ["sb-claude-alpha-7"]);
+    await waitFor(() => keys("sb-claude-alpha-7").length > 0);
+    assert.equal(keys("sb-claude-alpha-7"), "\n", "exactly one Enter, no Down");
+    assert.deepEqual(autoTrustTick({ ...config, autoTrust: true }), [], "not pressed again on the next tick");
+    assert.equal(keys("sb-claude-alpha-8"), "", "a warning about your own file waits for you");
+    assert.equal(keys("switchboard"), "", "Switchboard registered: not starting, not pressed");
+    // Switchboard still starting (not in the registry): its own managed warning is continued too.
+    renameSync(reg, regAway);
+    try {
+      assert.deepEqual(autoTrustTick({ ...config, autoTrust: true }), ["switchboard"]);
+      await waitFor(() => keys("switchboard").length > 0);
+      assert.equal(keys("switchboard"), "\n");
+    } finally { renameSync(regAway, reg); }
+    assert.equal(keys("sb-claude-alpha-8"), "", "still nothing for your own file");
+  } finally {
+    for (const t of Object.keys(panes)) try { execFileSync("tmux", [...OWN_TMUX, "kill-session", "-t", `=${t}:`], { stdio: "ignore" }); } catch {}
+    writeFileSync(log, before);
+  }
+});

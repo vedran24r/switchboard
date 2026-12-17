@@ -28,7 +28,10 @@ export interface Config {
   handoffTokens: number;
   /** Auto handoff (a session's ↻ Auto toggle): hand it off once it's over handoffTokens and idle this many minutes. */
   autoHandoffIdleMinutes: number;
-  /** Answer "trust this folder" / "Adding a new directory" by itself on sessions Switchboard started (autoTrustTick). */
+  /**
+   * Answer "trust this folder" / "Adding a new directory" by itself on sessions Switchboard started (autoTrustTick), and
+   * Continue on a Settings Warning about the organization's remote managed allow rules only (also on Switchboard itself).
+   */
   autoTrust: boolean;
   /** An idle session with no activity for this many hours counts as stale. */
   staleHours: number;

@@ -2,8 +2,8 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { HOME, STATE_DIR, expand, isBlocked, loadConfig, profileFor, type Config } from "./config.ts";
-import { GoneError, isDispatcher, sayTo } from "./dispatcher.ts";
-import { SETTINGS_WARNING, TRUST_PROMPT } from "./asks.ts";
+import { GoneError, dispatcherStartup, isDispatcher, sayTo } from "./dispatcher.ts";
+import { ON_CONTINUE, SETTINGS_WARNING, TRUST_PROMPT, managedAllowWarning } from "./asks.ts";
 import { listSessions, processesOf, type Session } from "./sessions.ts";
 import { spawnSession, startInOwnTmux, type SpawnResult } from "./spawn.ts";
 import { socketFor, uniqueName } from "./tmux.ts";
@@ -193,7 +193,6 @@ const IMPORTS_PROMPT = /Allow external CLAUDE\.md file imports/i;
 const STARTUP_DIALOG = /Enter to confirm/i;
 // SETTINGS_WARNING (asks.ts): Continue = start with the invalid values skipped (they're already ignored). "Settings Error"
 // (files skipped) stays "other".
-const ON_CONTINUE = /❯\s*1\.\s*Continue\s*$/m;
 const tmuxOf = (attach: unknown) => String(attach ?? "").match(/(?:attach -t|sb attach) (\S+)$/)?.[1];
 const tmuxAlive = (tmux: string) => {
   try { execFileSync("tmux", [...socketFor(tmux), "has-session", "-t", `=${tmux}:`], { stdio: "ignore" }); return true; } catch { return false; }
@@ -274,18 +273,24 @@ const AUTO_TRUST_LOG = () => path.join(STATE_DIR, "auto-trust.log");
 
 /**
  * Auto trust (config `autoTrust`, default on): a session Switchboard itself started that sits at "trust this folder" or
- * the --add-dir "Adding a new directory" prompt gets Trust it pressed, so it starts without a click. Only kind "trust":
- * imports, settings and other dialogs still wait for Vedran. Blocked folders never show up in waitingForTrust. Each
- * press is logged to auto-trust.log. Driven by the same 1.5 s interval as auto approve.
+ * the --add-dir "Adding a new directory" prompt gets Trust it pressed, so it starts without a click. One exception besides
+ * kind "trust": a Settings Warning listing only allow rules from the organization's remote managed settings
+ * (`managedAllowWarning`, e.g. 1upHealth's `mcp__*`, shown on every start) gets Enter on Continue, on those sessions and
+ * on Switchboard itself while it starts (`dispatcherStartup`). Imports, other settings warnings (your own files, deny
+ * rules, hooks), Settings Error and other dialogs still wait for Vedran. Blocked folders never show up in
+ * waitingForTrust. Each press is logged to auto-trust.log. Driven by the same 1.5 s interval as auto approve.
  */
 export function autoTrustTick(config: Config = loadConfig()): string[] {
   if (!config.autoTrust) return [];
   const now = Date.now(), done: string[] = [];
   for (const [t, v] of autoTrusted) if (now - v.at > 15_000) autoTrusted.delete(t);
-  for (const w of waitingForTrust(config)) {
-    if (w.kind !== "trust" || autoTrusted.get(w.tmux)?.title === w.title) continue;
+  const sessions = listSessions(config), disp = dispatcherStartup(sessions);
+  const own = disp && managedAllowWarning(disp.screen) ? [{ name: "Switchboard", tmux: disp.tmux, cwd: path.join(STATE_DIR, "dispatcher"), kind: "settings", title: "Settings Warning" }] : [];
+  for (const w of [...waitingForTrust(config, sessions), ...own]) {
+    if (autoTrusted.get(w.tmux)?.title === w.title) continue;
+    if (w.kind !== "trust" && !(w.kind === "settings" && managedAllowWarning(paneText(w.tmux)))) continue;
     try {
-      execFileSync("tmux", [...socketFor(w.tmux), "send-keys", "-t", `=${w.tmux}:`, "Down", "Enter"]);
+      execFileSync("tmux", [...socketFor(w.tmux), "send-keys", "-t", `=${w.tmux}:`, ...(w.kind === "trust" ? ["Down", "Enter"] : ["Enter"])]);
       autoTrusted.set(w.tmux, { title: w.title, at: now });
       done.push(w.tmux);
       try { mkdirSync(STATE_DIR, { recursive: true }); appendFileSync(AUTO_TRUST_LOG(), JSON.stringify({ at: now, name: w.name, tmux: w.tmux, cwd: w.cwd, title: w.title }) + "\n"); } catch {}

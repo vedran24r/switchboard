@@ -107,6 +107,13 @@ function screen(target: { name: string; pocket: boolean }): string {
   }
 }
 
+/** Switchboard's own session while it's still starting (in our tmux, not registered yet): its tmux name and screen. */
+export function dispatcherStartup(sessions: Session[]): { tmux: string; screen: string } | undefined {
+  if (sessions.some(isDispatcher)) return;
+  const target = tmuxTarget(undefined);
+  return target && !target.pocket ? { tmux: target.name, screen: screen(target) } : undefined;
+}
+
 /** Vedran pressed "Trust it" on the map: pick the second option ("Yes, I trust this folder" / "Yes, add it"). */
 export function acceptTrust(config: Config = loadConfig()) {
   const target = tmuxTarget(listSessions(config).find(isDispatcher));

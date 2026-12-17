@@ -31,6 +31,23 @@ export const TRUST_PROMPT = /trust this folder|Adding a new directory:/i;
  * has an "Enter to confirm" footer.
  */
 export const SETTINGS_WARNING = /^\s*Settings Warning\s*$/m;
+/** The cursor is on "1. Continue" (start with the invalid values skipped; they're already ignored). */
+export const ON_CONTINUE = /❯\s*1\.\s*Continue\s*$/m;
+/**
+ * A Settings Warning that is only about allow rules in the organization's remote managed settings, with Continue selected:
+ * nobody on this Mac can fix those, and a skipped allow rule only means more asking. False if any other source (your own
+ * settings files) or any other kind of value (a deny rule, a hook) is listed too.
+ */
+export function managedAllowWarning(screen: string): boolean {
+  if (!SETTINGS_WARNING.test(screen) || !ON_CONTINUE.test(screen)) return false;
+  const lines = screen.split("\n").map((l) => l.trimEnd()).filter(Boolean);
+  const start = lines.findIndex((l) => /^\s*Settings Warning$/.test(l)) + 1, end = lines.findIndex((l) => /^\s*The values listed above/.test(l));
+  if (end <= start) return false;
+  // A source ("remote managed settings", or a file's path), its values as "└ key: …", wrapped text indented further.
+  const list = lines.slice(start, end), indent = (l: string) => l.search(/\S/), isValue = (l: string) => /^\s*[└├]/.test(l);
+  const values = list.filter(isValue), sources = list.filter((l) => !isValue(l) && indent(l) <= indent(list[0]));
+  return values.length > 0 && values.every((l) => /^\s*[└├]\s*permissions\.allow\b/.test(l)) && sources.every((l) => l.trim() === "remote managed settings");
+}
 const SETTINGS_DIALOG = /^\s*Settings (Warning|Error)\s*$/m;
 
 /**
