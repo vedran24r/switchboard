@@ -64,7 +64,6 @@ export function makeFixture(home: string) {
     handoffTokens: 300_000,
     staleHours: 4,
     backend: "bg",
-    pocketStateDir: "~/.no-pocket",
     domains: [
       { match: "~/work/client-*", domain: "client", icon: "🏥", color: "#0d9488" },
       { match: "~/GameProjects", domain: "game", icon: "🎮", color: "#16a34a" },

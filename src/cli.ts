@@ -21,7 +21,7 @@ const HELP = `sb — Switchboard: one voice channel, many Claude sessions
                             port remotePort; logins allowed: remoteLogins in ~/.switchboard/config.json)
   sb spawn --cwd DIR --name NAME [--profile P] [--group G] [--local] PROMPT
                             start a session with a first task (guarded: blocked folders, max live
-                            sessions, name clashes; in Pocket if it's running, else in Switchboard's tmux)
+                            sessions, name clashes; in Switchboard's tmux)
                             The folder picks the profile (profiles in config.json, e.g. ~/Personal → personal);
                             --profile P says which one you mean and is refused if the folder maps elsewhere
                             --local: on the local model (localModel in config.json), refused if it's down

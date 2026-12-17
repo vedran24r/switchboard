@@ -450,38 +450,25 @@ test("AskUserQuestion: a card in the chat with its answer; waiting on you while 
   assert.equal(s.ask?.question, "Ship it now?");
 });
 
-test("typing into Pocket sessions: names Pocket's API rejects (uppercase) go straight to tmux; ended sessions say so", async () => {
-  const { createServer } = await import("node:http");
-  const { chmodSync, readFileSync: read, rmSync } = await import("node:fs");
-  const sent: string[] = [];
-  // A fake Pocket with the real one's name rule.
-  const pocket = createServer((req, res) => {
-    const name = decodeURIComponent(req.url!.split("/")[3] ?? "");
-    if (req.url === "/api/launch-options") return res.end("{}");
-    if (!/^(pk|ro)-[a-z0-9._-]+$/.test(name)) { res.statusCode = 400; return res.end(JSON.stringify({ error: "bad session" })); }
-    sent.push(name); res.end("{}");
-  });
-  await new Promise<void>((r) => pocket.listen(0, "127.0.0.1", r));
+test("typing into leftover Pocket sessions (pk-*): straight into tmux -L pocket, any name; ended sessions say so", async () => {
+  const { chmodSync, readFileSync: read } = await import("node:fs");
   const dir = mkdtempSync(path.join(os.tmpdir(), "sb-pk-"));
-  writeFileSync(path.join(dir, "access-key"), "k");
   // A fake tmux that logs its arguments.
   const bin = path.join(dir, "bin"); mkdirSync(bin);
   const log = path.join(dir, "tmux.log");
   writeFileSync(path.join(bin, "tmux"), `#!/bin/sh\necho "$@" >> ${log}\n`); chmodSync(path.join(bin, "tmux"), 0o755);
   const oldPath = process.env.PATH; process.env.PATH = `${bin}:${oldPath}`;
-  const cfg = { ...config, pocketUrl: `http://127.0.0.1:${(pocket.address() as any).port}`, pocketStateDir: dir, backend: "auto" as const };
   try {
-    await sayTo(byName.Beta.sessionId, "lowercase goes via Pocket", cfg);
-    assert.deepEqual(sent, ["pk-claude-beta"]);
-    await sayTo(byName["repo-abc-12-93"].sessionId, "both 1", cfg);
+    await sayTo(byName.Beta.sessionId, "lowercase", config);
+    await sayTo(byName["repo-abc-12-93"].sessionId, "both 1", config);
     const typed = read(log, "utf8");
+    assert.match(typed, /-L pocket send-keys -t =pk-claude-beta: -l -- lowercase/);
     assert.match(typed, /-L pocket send-keys -t =pk-claude-repo-ABC-12: -l -- both 1/, "typed into Pocket's tmux");
     assert.match(typed, /send-keys -t =pk-claude-repo-ABC-12: Enter/);
-    assert.deepEqual(sent, ["pk-claude-beta"], "Pocket's API never got the uppercase name");
-    await pressKey(byName["repo-abc-12-93"].sessionId, "1", cfg);
+    await pressKey(byName["repo-abc-12-93"].sessionId, "1", config);
     assert.match(read(log, "utf8"), /send-keys -t =pk-claude-repo-ABC-12: -l 1/);
-    await assert.rejects(sayTo("no-such-session", "hi", cfg), (e: any) => e.gone === true && /isn't running any more/.test(e.message));
-  } finally { process.env.PATH = oldPath; pocket.close(); }
+    await assert.rejects(sayTo("no-such-session", "hi", config), (e: any) => e.gone === true && /isn't running any more/.test(e.message));
+  } finally { process.env.PATH = oldPath; }
 });
 
 test("quick keys: page names → tmux key names; nothing else is a key", async () => {
@@ -509,7 +496,7 @@ async function withFakeTmux(fn: (log: () => string) => Promise<void>, screens: R
 
 test("quick keys: pressed in the session's own tmux; guards kept (blocked, dispatcher, not in tmux, unknown)", async () => {
   await withFakeTmux(async (log) => {
-    // The fixture's backend is "bg" (no Pocket), so every key goes straight to tmux -L pocket for pk-* sessions.
+    // Every key goes straight to tmux; pk-* sessions live on -L pocket.
     for (const k of ["up", "down", "left", "right", "space", "tab", "stab", "ctrlc", "esc", "enter", "3", "7"]) await pressKey(byName.Beta.sessionId, k, config);
     const lines = log().trim().split("\n");
     assert.deepEqual(lines, ["Up", "Down", "Left", "Right", "Space", "Tab", "BTab", "C-c", "Escape", "Enter", "-l 3", "-l 7"].map((k) => `-L pocket send-keys -t =pk-claude-beta: ${k}`));
@@ -764,7 +751,7 @@ test("local model: status from /v1/models; spawn --local runs localModel.command
   const oldShell = process.env.SHELL; process.env.SHELL = "/bin/sh";
   try {
     assert.deepEqual(await localStatus({ ...config, localModel: { command: "", url: "" } }), { configured: false, up: false });
-    const up = { ...config, backend: "pocket" as const, localModel: { command: bin, url: url + "/", startHint: "Start it on the PC." } };
+    const up = { ...config, backend: "bg" as const, localModel: { command: bin, url: url + "/", startHint: "Start it on the PC." } };
     assert.deepEqual(await localStatus(up), { configured: true, up: true, model: "gemma-test", chatUrl: url, startHint: "Start it on the PC." });
     const locked = await localStatus({ ...config, localModel: { command: bin, url: url + "/locked" } });
     assert.equal(locked.up, true, "a password (401) still means it's up"); assert.equal(locked.model, undefined);
@@ -772,7 +759,7 @@ test("local model: status from /v1/models; spawn --local runs localModel.command
     const down = { ...up, localModel: { ...up.localModel, url: "http://127.0.0.1:9" } };
     await assert.rejects(spawnSession({ cwd: fx.folders.a, name: "L", prompt: "p", local: true }, down), /isn't answering at http:\/\/127\.0\.0\.1:9 .*Start it on the PC\./);
     await assert.rejects(spawnSession({ cwd: fx.folders.client, name: "L", prompt: "p", local: true }, up), /BLOCKED/, "the usual guards still apply");
-    // backend "pocket" on purpose: a local session never goes to Pocket (it can only start claude).
+    // backend "bg" on purpose: a local session always goes to our own tmux.
     const r = await spawnSession({ cwd: fx.folders.a, name: "Llama run", prompt: "check $(disk) 'space'", local: true }, up);
     assert.equal(r.backend, "tmux"); assert.equal(r.local, true); assert.match(r.attach, /^sb attach sb-claude-/);
     await waitFor(() => existsSync(log) && /check/.test(read(log, "utf8")));

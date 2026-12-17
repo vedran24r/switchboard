@@ -4,8 +4,8 @@ import path from "node:path";
 import { expand, loadConfig, type Config } from "./config.ts";
 
 /**
- * Images (screenshots) attached in the map. Saved next to Pocket's uploads (~/.pocket-sessions/uploads,
- * already an extra working folder for Pocket-started sessions), in a "switchboard" subfolder; the message
+ * Images (screenshots) attached in the map. Saved in config.uploadsDir (every session Switchboard starts gets it
+ * as an --add-dir), in a "switchboard" subfolder; the message
  * carries "[image: /absolute/path]" and Claude reads the file with its Read tool.
  * Only files named switchboard-*.{png,jpg,webp,gif} are ever served or cleaned up.
  */

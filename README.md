@@ -94,6 +94,6 @@ rm ~/.local/bin/sb && rm -rf ~/switchboard ~/.switchboard
 - **Problems?** The page's log is `~/.switchboard/map.log`. Restart it with
   `launchctl kickstart -k gui/$(id -u)/ai.switchboard.map`.
 - **Tests:** `npm test` (needs Google Chrome for the browser part).
-- **Contributing:** [CLAUDE.md](CLAUDE.md) explains how it works inside.
+- **Contributing:** [CLAUDE.md](CLAUDE.md) explains how it works inside; [docs/pitfalls.md](docs/pitfalls.md) has every past bug and why.
 
 MIT licensed, see [LICENSE](LICENSE).

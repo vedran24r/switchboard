@@ -17,7 +17,7 @@
     { "match": "~", "domain": "home", "icon": "🏠", "color": "#a16207" }
   ],
   "sessionStyles": { "PZ": { "icon": "🧟" } },
-  "vocabulary": "Switchboard, Claude, Pocket, Tailscale, GitHub, Postgres, hand off, worktree, Alex, Sam",
+  "vocabulary": "Switchboard, Claude, Tailscale, GitHub, Postgres, hand off, worktree, Alex, Sam",
   "corrections": { "get hub": "GitHub", "post gress": "Postgres" },
   "localModel": { "command": "claude-local", "url": "http://my-pc:1234", "startHint": "Start the model on the PC first." }
 }

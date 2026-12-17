@@ -18,10 +18,8 @@ export interface Config {
   sendProfiles: string[];
   /** Most sessions Switchboard itself may have alive at once. */
   maxLiveSpawned: number;
-  /** Where new sessions start: "auto" (Pocket if it's running, else our own tmux), "tmux", "pocket", or "bg" (claude --bg). */
-  backend: "auto" | "pocket" | "tmux" | "bg";
-  pocketUrl: string;
-  pocketStateDir: string;
+  /** Where new sessions start: "tmux" (our own, `tmux -L switchboard`) or "bg" (claude --bg). Any other value means tmux. */
+  backend: "tmux" | "bg";
   /** Context window used for the %. */
   contextWindow: number;
   /** Context size (tokens) from which a session should be handed off or compacted: every turn re-reads all of it. */
@@ -48,7 +46,7 @@ export interface Config {
   vocabulary: string;
   /** Fixes applied to every transcript, heard → meant (whole words, any case), e.g. {"meer za": "Mirza"}. */
   corrections: Record<string, string>;
-  /** Where attached images are saved (a "switchboard" subfolder is used). Pocket-started sessions can read here. */
+  /** Where attached images are saved (a "switchboard" subfolder is used). Every session Switchboard starts gets it as an --add-dir. */
   uploadsDir: string;
   /** Delete Switchboard's own uploads older than this many days (0 = keep). */
   uploadKeepDays: number;
@@ -65,9 +63,7 @@ const DEFAULTS: Config = {
   configDirs: { claude: "" },
   sendProfiles: ["claude"],
   maxLiveSpawned: 5,
-  backend: "auto",
-  pocketUrl: "http://127.0.0.1:8787",
-  pocketStateDir: "~/.pocket-sessions",
+  backend: "tmux",
   contextWindow: 1_000_000,
   handoffTokens: 300_000,
   autoHandoffIdleMinutes: 5,
@@ -81,7 +77,7 @@ const DEFAULTS: Config = {
     { match: "~", domain: "home", icon: "🏠", color: "#a16207" },
   ],
   sessionStyles: {},
-  vocabulary: "Switchboard, Claude, Pocket, hand off, worktree",
+  vocabulary: "Switchboard, Claude, hand off, worktree",
   corrections: {},
   uploadsDir: "~/.switchboard/uploads",
   uploadKeepDays: 7,

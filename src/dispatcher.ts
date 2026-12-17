@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, statSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, statSync, readFileSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import { HOME, STATE_DIR, expand, isBlocked, loadConfig, type Config } from "./config.ts";
 import { TRUST_PROMPT, captureScreen, inputDraft, permissionKeys, startupDialogOnScreen } from "./asks.ts";
@@ -7,7 +7,7 @@ import { listSessions, readTail, type Session } from "./sessions.ts";
 
 /**
  * The dispatcher is an ordinary interactive Claude session named "Switchboard", running in tmux so the
- * map can type into it (via Pocket's API when Pocket runs, else our own tmux server). Its transcript
+ * map can type into it (our own tmux server; an older one may still live in Pocket's, `tmux -L pocket`). Its transcript
  * is the source for the chat panel and for the "request flies to a bubble" animations.
  */
 
@@ -47,31 +47,6 @@ export interface ChatLine {
 }
 export interface Route { id: string; at: number; kind: "send" | "spawn"; target: string; text: string }
 
-function pocketKey(config: Config) {
-  try {
-    return readFileSync(path.join(expand(config.pocketStateDir), "access-key"), "utf8").trim();
-  } catch {
-    return "";
-  }
-}
-
-async function pocket(config: Config, route: string, body?: unknown): Promise<any> {
-  const res = await fetch(`${config.pocketUrl}${route}`, {
-    method: body ? "POST" : "GET",
-    headers: { "content-type": "application/json", cookie: `pocket_key=${pocketKey(config)}` },
-    body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(15_000),
-  });
-  const data: any = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`Pocket refused it (${data.error ?? `HTTP ${res.status}`})`);
-  return data;
-}
-
-async function pocketUp(config: Config) {
-  if (config.backend === "bg" || !pocketKey(config)) return false;
-  return pocket(config, "/api/launch-options").then(() => true, () => false);
-}
-
 // stderr ignored: "no server running" is an expected answer here, not something to print.
 const QUIET = { encoding: "utf8" as const, stdio: ["ignore", "pipe", "ignore"] as ("ignore" | "pipe")[] };
 const ownTmux = (args: string[]) => execFileSync("tmux", [...OWN_TMUX, ...args], QUIET);
@@ -84,6 +59,7 @@ const ownTmuxAlive = () => {
   }
 };
 
+// Written by the Pocket era's startDispatcher: the dispatcher started then may still run in Pocket's tmux.
 const POCKET_NAME_FILE = path.join(STATE_DIR, "dispatcher.tmux");
 const pocketTmux = (args: string[]) => execFileSync("tmux", ["-L", "pocket", ...args], QUIET);
 
@@ -124,23 +100,11 @@ export function acceptTrust(config: Config = loadConfig()) {
 export async function startDispatcher(config: Config = loadConfig()): Promise<string> {
   prepareDispatcherDir();
   if (tmuxTarget(listSessions(config).find(isDispatcher))) return "already running";
-  if (await pocketUp(config)) {
-    const { name } = await pocket(config, "/api/sessions", { cwd: DISPATCHER_DIR, profile: "claude", name: "Switchboard" });
-    writeFileSync(POCKET_NAME_FILE, name);
-    return `started in Pocket (${name})`;
-  }
   const shell = process.env.SHELL || "/bin/zsh";
   ownTmux(["new-session", "-d", "-s", OWN_SESSION, "-c", DISPATCHER_DIR, "-x", "120", "-y", "40", shell, "-lic", `exec command claude -n Switchboard --add-dir ${JSON.stringify(expand(config.uploadsDir))}`]);
   return "started (tmux -L switchboard attach -t switchboard)";
 }
 
-/** Types a message into the dispatcher as if Vedran typed it (typed, not pasted, so it counts as his). */
-/**
- * Pocket's API only takes lowercase session names (`^(pk|ro)-[a-z0-9._-]+$`), but it names sessions after their folder,
- * so a folder like "repo-ABC-12" gives "pk-claude-repo-ABC-12", which its own API rejects ("bad session"). Those are
- * typed straight into Pocket's tmux instead, which works the same.
- */
-export const POCKET_NAME = /^(pk|ro)-[a-z0-9._-]+$/;
 /** The target isn't there any more: retrying can't help. The map shows it without a Retry button. */
 export class GoneError extends Error { gone = true; }
 
@@ -161,10 +125,6 @@ const noSpace = (t: string) => t.replace(/\s+/g, "");
 async function typeInto(target: { name: string; pocket: boolean }, text: string, config: Config, who = "That session") {
   const draft = draftOf(target);
   if (draft) throw refuse(`${who} has unsent text in its input box (“${clip60(draft)}”), and this would be added onto it. Resend or Discard that message first, or clear it in the Terminal view.`, 409);
-  if (target.pocket && POCKET_NAME.test(target.name) && (await pocketUp(config))) {
-    await pocket(config, `/api/sessions/${encodeURIComponent(target.name)}/send`, { text, submit: true, id: `sb-${Date.now()}` });
-    return;
-  }
   const socket = target.pocket ? ["-L", "pocket"] : OWN_TMUX;
   const flat = text.replace(/[\x00-\x1f\x7f]+/g, " ");
   for (let at = 0; at < flat.length; at += 200) {
@@ -252,8 +212,6 @@ export const KEYS = new Map<string, string>([
   ["esc", "Escape"], ["enter", "Enter"], ["up", "Up"], ["down", "Down"], ["left", "Left"], ["right", "Right"], ["space", "Space"],
   ["tab", "Tab"], ["stab", "BTab"], ["ctrlc", "C-c"], ["bksp", "BSpace"],
 ]);
-/** What Pocket's /key API takes (its KEYS, same names); anything else goes straight to tmux. */
-const POCKET_KEYS = new Set(["1", "2", "3", "4", "5", "y", "n", "esc", "enter", "up", "down", "tab", "stab", "ctrlc"]);
 /** The `tmux send-keys` arguments for one of KEYS (throws for anything else). */
 export function tmuxKeyArgs(key: string): string[] {
   const k = KEYS.get(key);
@@ -271,14 +229,6 @@ export async function pressKey(sessionId: string, key: string, config: Config = 
   const name = s.tmux.split(":")[0];
   // Switchboard itself: only an answer to the permission dialog it shows right now (the page's buttons for it).
   if (isDispatcher(s) && !permissionKeys(captureScreen(s.tmux)).includes(key)) throw refuse("Switchboard isn't showing a permission prompt with that option any more", 409);
-  if (POCKET_NAME.test(name) && POCKET_KEYS.has(key) && (await pocketUp(config))) {
-    try {
-      await pocket(config, `/api/sessions/${encodeURIComponent(name)}/key`, { key });
-      return;
-    } catch (error: any) {
-      if (!/unknown key/.test(error?.message)) throw error; // an older Pocket without this key: tmux below
-    }
-  }
   execFileSync("tmux", [...socketFor(name), "send-keys", "-t", `=${name}:`, ...args], QUIET);
 }
 
@@ -326,7 +276,7 @@ export function dispatcherFeed(config: Config = loadConfig()) {
     feed.needsTrust = TRUST_PROMPT.test(shown);
     feed.startupDialog = !feed.needsTrust && startupDialogOnScreen(shown) === "settings";
   }
-  if (target) feed.attach = target.pocket ? `pocket attach ${target.name}` : `sb attach ${target.name}`;
+  if (target) feed.attach = target.pocket ? `tmux -L pocket attach -t ${target.name}` : `sb attach ${target.name}`;
   if (!me?.transcript || !existsSync(me.transcript)) return feed;
 
   Object.assign(feed, readChat(me.transcript, me.cwd, 120));

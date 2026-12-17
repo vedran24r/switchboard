@@ -21,7 +21,7 @@ export interface SpawnRequest {
 
 export interface SpawnResult {
   name: string;
-  backend: "pocket" | "tmux" | "bg";
+  backend: "tmux" | "bg";
   profile: string;
   cwd: string;
   attach: string;
@@ -31,22 +31,6 @@ export interface SpawnResult {
 const fail = (message: string): never => {
   throw new Error(message);
 };
-
-function pocketKey(config: Config): string | undefined {
-  try {
-    return readFileSync(path.join(expand(config.pocketStateDir), "access-key"), "utf8").trim();
-  } catch {}
-}
-
-async function pocketUp(config: Config, key: string | undefined): Promise<boolean> {
-  if (!key) return false;
-  try {
-    const res = await fetch(`${config.pocketUrl}/api/launch-options`, { headers: { cookie: `pocket_key=${key}` }, signal: AbortSignal.timeout(1500) });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Starts `claude <args>` in our own tmux, through your login shell so the session gets your PATH and settings, like a
@@ -91,7 +75,7 @@ export async function spawnSession(req: SpawnRequest, config: Config = loadConfi
   }
 
   if (req.local) {
-    // Pocket can only start claude itself, so local sessions always go into our own tmux (typeable from the map).
+    // Local sessions always go into our own tmux (typeable from the map), whatever the backend.
     const lm = await localStatus(config);
     if (!lm.configured) fail("No local model set up: add localModel { command, url } to ~/.switchboard/config.json");
     if (!lm.up) fail(`The local model isn't answering at ${lm.chatUrl} (${lm.error}).${lm.startHint ? ` ${lm.startHint}` : ""}`);
@@ -102,20 +86,9 @@ export async function spawnSession(req: SpawnRequest, config: Config = loadConfi
     appendFileSync(path.join(STATE_DIR, "spawned.jsonl"), JSON.stringify({ ...result, group: req.group ?? name, at: Date.now() }) + "\n");
     return result;
   }
-  const key = pocketKey(config);
-  const usePocket = config.backend === "pocket" || (config.backend === "auto" && (await pocketUp(config, key)));
   let result: SpawnResult;
 
-  if (usePocket) {
-    const res = await fetch(`${config.pocketUrl}/api/sessions`, {
-      method: "POST",
-      headers: { "content-type": "application/json", cookie: `pocket_key=${key ?? ""}` },
-      body: JSON.stringify({ cwd, profile, name, ...(prompt ? { prompt } : {}) }),
-    });
-    const body: any = await res.json().catch(() => ({}));
-    if (!res.ok) fail(`Pocket refused: ${body.error ?? res.status}`);
-    result = { name, backend: "pocket", profile, cwd, attach: `tmux -L pocket attach -t ${body.name}` };
-  } else if (config.backend !== "bg") {
+  if (config.backend !== "bg") {
     const tname = uniqueName(profile, cwd);
     startInOwnTmux(tname, cwd, config.configDirs[profile] ? expand(config.configDirs[profile]) : "", ["-n", name], tail, config);
     result = { name, backend: "tmux", profile, cwd, attach: `sb attach ${tname}` };

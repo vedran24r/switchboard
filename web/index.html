@@ -702,7 +702,7 @@ function retryUnsent() {
 /** A tag for sessions/folders on another Claude profile (its own login); nothing for the default "claude". */
 function profileTag(p) { return p && p !== "claude" ? `<em class="pf" title="Claude profile: ${esc(p)} (its own login, ~/.claude-${esc(p)})">${esc(p)}</em>` : ""; }
 function attachCommand(s) {
-  if (s.tmux) { const t = s.tmux.split(":")[0]; return t.startsWith("pk-") ? `pocket attach ${t}` : `sb attach ${t}`; }
+  if (s.tmux) { const t = s.tmux.split(":")[0]; return t.startsWith("pk-") ? `tmux -L pocket attach -t ${t}` : `sb attach ${t}`; }
   const env = s.profile !== "claude" ? `CLAUDE_CONFIG_DIR=~/.claude-${s.profile} ` : "";
   return s.kind === "bg" ? `${env}claude attach "${s.name}"` : `${env}cd ${short(s.cwd)} && claude --resume ${s.sessionId}`;
 }

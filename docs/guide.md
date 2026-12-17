@@ -28,8 +28,7 @@ Switchboard's own tmux server (`tmux -L switchboard`, settings in `tmux.conf`) a
 - **Run directly:** one-shot commands (`claude -p`, `--version`, `mcp`…) and anything run inside tmux already.
 - **Default for `claude`:** add `claude() { sb run "$@"; }` to `~/.zshrc`. `command claude` bypasses it.
 
-Sessions started from the map or the phone (`sb spawn`, or **＋ New**) go to Pocket if it's running, otherwise to this
-same tmux, started through your login shell.
+Sessions started from the map or the phone (`sb spawn`, or **＋ New**) go to this same tmux, started through your login shell.
 
 ### Starting a session from the page or phone (＋ New)
 **＋ New** at the top of the session list (the Sessions tab on a phone):
@@ -50,7 +49,7 @@ If `localModel` is set in `~/.switchboard/config.json`, a **🦙 Local** button 
   It never starts or stops the model.
 - The button opens ＋ New in local mode. The top of the sheet shows the model and whether it's up, plus
   **Open chat page ↗** (the server's own chat page). The tick box under the prompt switches local mode on and off.
-- Local sessions always start in Switchboard's own tmux, never Pocket, because Pocket can only start `claude`.
+- Local sessions always start in Switchboard's own tmux (even with `backend: "bg"`).
   You can type into them from the page and the phone.
 - A session whose model isn't Claude gets a 🦙 in the list.
 - By hand: `sb spawn --local --cwd ~/Projects/x --name "x" "first task"`. Check the model with `sb local`.
@@ -109,7 +108,7 @@ Three columns: the Switchboard chat (drag its right edge to resize), the session
 - **Session actions** (in the header of the open session or phone sheet; only where they apply):
   - **Rename:** asks for a name and types `/rename <name>` into it (tmux sessions, not `blocked` folders).
   - **End:** after a confirm, closes its tmux session (`tmux kill-session`), so Claude Code exits there; the conversation
-    stays resumable. Only `sb-*` (our tmux) and `pk-*` (Pocket's) sessions. By hand: `tmux -L switchboard kill-session -t <name>`.
+    stays resumable. Only `sb-*` (our tmux) and leftover `pk-*` (Pocket's tmux) sessions. By hand: `tmux -L switchboard kill-session -t <name>`.
   - **Take over:** for a session not in tmux (plain `claude` in a terminal). **Close it in its terminal first**: two copies
     writing one conversation mix it up. It's then resumed in our tmux, in its folder and profile, and can be typed into.
     It usually stops at the uploads trust prompt first: press **Trust it** on its grey row, then the row becomes typeable
@@ -173,7 +172,7 @@ A session gets a **?** (and a card in the chat) when it's waiting on you:
   - **From the Terminal tab:** ↓/↑ move, Enter picks (single) or goes on, Space ticks a box, ←/→ or Tab/⇧Tab switch
     questions; on the "Type something" row put your words in **Type text** (it types them, then Enter). Don't press Esc
     unless you mean it: it cancels the whole picker.
-  - **By hand:** `sb attach <name>` (or `pocket attach pk-…` for Pocket's) and answer it in the terminal.
+  - **By hand:** `sb attach <name>` (or `tmux -L pocket attach -t pk-…` for a leftover Pocket one) and answer it in the terminal.
 - **A question in its last message:**
   - Buttons by kind: "A, or B?" gives A and B; `Reply "2"` gives 2; numbered choices give their numbers; a yes/no
     question gives Yes / No.
@@ -247,13 +246,13 @@ Personal values live only here, never in the repo. Start from `config.example.js
 | `profiles`, `configDirs` | Folder → Claude profile, profile → `CLAUDE_CONFIG_DIR` (e.g. `~/Personal` → `personal` → `~/.claude-personal`, a separate account). The folder always decides; `sb spawn --profile P` and the ＋ New profile chips only check/filter. |
 | `sendProfiles` | Profiles `sb send` may type into. |
 | `maxLiveSpawned` | At most this many live sessions started by Switchboard (default 5). |
-| `backend` | Where new sessions start: `auto` (Pocket if running, else own tmux), `tmux`, `pocket`, `bg`. |
+| `backend` | Where new sessions start: `tmux` (default, our own) or `bg` (`claude --bg`). |
 | `handoffTokens`, `contextWindow`, `staleHours` | The red ring (default 300k tokens), the % base (1M), when idle becomes stale (4 h). |
 | `domains`, `sessionStyles` | Icon and colour by folder, or by session name. |
 | `vocabulary`, `corrections` | Whisper spelling hints, and heard → meant fixes. |
 | `remoteLogins`, `remotePort` | Tailscale logins allowed in, and the HTTPS port (8443). |
 | `uploadsDir`, `uploadKeepDays` | Where attached images go (`~/.switchboard/uploads`), and how long to keep them (7 days; 0 = keep). |
-| `port`, `pocketUrl`, `pocketStateDir` | The map's port (8790), and where Pocket is, if you use it. |
+| `port` | The map's port (8790). |
 
 **Guards:**
 - **Blocked folders:** no starting, typing, quick replies, chips, quick keys or terminal view there.
@@ -300,7 +299,8 @@ npm run test:browser   # the map in headless Chrome
 ## Docs
 - [`mobile.md`](mobile.md): the plan for running everything from the phone and replacing Pocket Sessions, with a
   feature-by-feature checklist.
-- [`CLAUDE.md`](../CLAUDE.md): notes for developing Switchboard (how it works, pitfalls).
+- [`CLAUDE.md`](../CLAUDE.md): notes for developing Switchboard (how it works, main pitfalls).
+- [`pitfalls.md`](pitfalls.md): every decision and past bug, with the why.
 
 ## Known limits / not tested yet
 - **Real phones:** nothing on a real phone yet, Pixel or iPhone: touch, mic, home-screen install, the keyboard, losing
