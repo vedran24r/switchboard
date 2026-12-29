@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, statSync, readFileSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, statSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import { HOME, STATE_DIR, expand, isBlocked, loadConfig, type Config } from "./config.ts";
 import { TRUST_PROMPT, captureScreen, inputDraft, permissionKeys, startupDialogOnScreen } from "./asks.ts";
@@ -7,13 +7,13 @@ import { listSessions, readTail, type Session } from "./sessions.ts";
 
 /**
  * The dispatcher is an ordinary interactive Claude session named "Switchboard", running in tmux so the
- * map can type into it (our own tmux server; an older one may still live in Pocket's, `tmux -L pocket`). Its transcript
+ * map can type into it (our own tmux server, `tmux -L switchboard`). Its transcript
  * is the source for the chat panel and for the "request flies to a bubble" animations.
  */
 
 export const DISPATCHER_DIR = path.join(STATE_DIR, "dispatcher");
 const REPO = path.join(import.meta.dirname, "..");
-import { OWN_TMUX, socketFor } from "./tmux.ts";
+import { OWN_TMUX } from "./tmux.ts";
 const OWN_SESSION = "switchboard";
 
 export function prepareDispatcherDir() {
@@ -59,25 +59,15 @@ const ownTmuxAlive = () => {
   }
 };
 
-// Written by the Pocket era's startDispatcher: the dispatcher started then may still run in Pocket's tmux.
-const POCKET_NAME_FILE = path.join(STATE_DIR, "dispatcher.tmux");
-const pocketTmux = (args: string[]) => execFileSync("tmux", ["-L", "pocket", ...args], QUIET);
-
-/** Where to type: the dispatcher's tmux session name, and whether it lives in Pocket's tmux. */
-function tmuxTarget(s: Session | undefined): { name: string; pocket: boolean } | undefined {
-  if (s?.tmux) return { name: s.tmux.split(":")[0], pocket: s.tmux.startsWith("pk-") };
-  // Started but not registered yet: usually sitting at a startup trust prompt (TRUST_PROMPT).
-  try {
-    const name = readFileSync(POCKET_NAME_FILE, "utf8").trim();
-    pocketTmux(["has-session", "-t", `=${name}`]);
-    return { name, pocket: true };
-  } catch {}
-  if (ownTmuxAlive()) return { name: OWN_SESSION, pocket: false };
+/** Where to type: the dispatcher's tmux session name (ours; while it starts it isn't registered yet). */
+function tmuxTarget(s: Session | undefined): string | undefined {
+  if (s?.tmux) return s.tmux.split(":")[0];
+  if (ownTmuxAlive()) return OWN_SESSION;
 }
 
-function screen(target: { name: string; pocket: boolean }): string {
+function screen(name: string): string {
   try {
-    return execFileSync("tmux", [...(target.pocket ? ["-L", "pocket"] : OWN_TMUX), "capture-pane", "-p", "-t", `=${target.name}:`], QUIET);
+    return ownTmux(["capture-pane", "-p", "-t", `=${name}:`]);
   } catch {
     return "";
   }
@@ -87,14 +77,14 @@ function screen(target: { name: string; pocket: boolean }): string {
 export function dispatcherStartup(sessions: Session[]): { tmux: string; screen: string } | undefined {
   if (sessions.some(isDispatcher)) return;
   const target = tmuxTarget(undefined);
-  return target && !target.pocket ? { tmux: target.name, screen: screen(target) } : undefined;
+  return target ? { tmux: target, screen: screen(target) } : undefined;
 }
 
 /** Vedran pressed "Trust it" on the map: pick the second option ("Yes, I trust this folder" / "Yes, add it"). */
 export function acceptTrust(config: Config = loadConfig()) {
   const target = tmuxTarget(listSessions(config).find(isDispatcher));
   if (!target || !TRUST_PROMPT.test(screen(target))) throw new Error("No trust prompt showing");
-  execFileSync("tmux", [...(target.pocket ? ["-L", "pocket"] : OWN_TMUX), "send-keys", "-t", `=${target.name}:`, "Down", "Enter"]);
+  ownTmux(["send-keys", "-t", `=${target}:`, "Down", "Enter"]);
 }
 
 export async function startDispatcher(config: Config = loadConfig()): Promise<string> {
@@ -108,10 +98,9 @@ export async function startDispatcher(config: Config = loadConfig()): Promise<st
 /** The target isn't there any more: retrying can't help. The map shows it without a Retry button. */
 export class GoneError extends Error { gone = true; }
 
-const tmuxSocket = (target: { pocket: boolean }) => (target.pocket ? ["-L", "pocket"] : OWN_TMUX);
 /** What sits unsent in a pane's input box ("" when it's empty, or no input box is drawn, e.g. a picker is up). */
-function draftOf(target: { name: string; pocket: boolean }): string {
-  try { return inputDraft(execFileSync("tmux", [...tmuxSocket(target), "capture-pane", "-e", "-p", "-t", `=${target.name}:`], QUIET)); }
+function draftOf(target: string): string {
+  try { return inputDraft(ownTmux(["capture-pane", "-e", "-p", "-t", `=${target}:`])); }
   catch { return ""; } // can't read it: typing will say what's wrong
 }
 const clip60 = (t: string) => (t.length > 60 ? t.slice(0, 60) + "…" : t);
@@ -122,18 +111,17 @@ const noSpace = (t: string) => t.replace(/\s+/g, "");
  * the terminal) and the new message would go out as one (2026-12-15: a blocked prompt + "." went out together at full
  * price). Refuse instead; the page's Discard (clearInput) or Resend deals with the leftover.
  */
-async function typeInto(target: { name: string; pocket: boolean }, text: string, config: Config, who = "That session") {
+async function typeInto(target: string, text: string, config: Config, who = "That session") {
   const draft = draftOf(target);
   if (draft) throw refuse(`${who} has unsent text in its input box (“${clip60(draft)}”), and this would be added onto it. Resend or Discard that message first, or clear it in the Terminal view.`, 409);
-  const socket = target.pocket ? ["-L", "pocket"] : OWN_TMUX;
   const flat = text.replace(/[\x00-\x1f\x7f]+/g, " ");
   for (let at = 0; at < flat.length; at += 200) {
     // `--`: a piece starting with "-" is text, not a send-keys flag.
-    execFileSync("tmux", [...socket, "send-keys", "-t", `=${target.name}:`, "-l", "--", flat.slice(at, at + 200)]);
+    execFileSync("tmux", [...OWN_TMUX, "send-keys", "-t", `=${target}:`, "-l", "--", flat.slice(at, at + 200)]);
     await new Promise((r) => setTimeout(r, 20));
   }
   await new Promise((r) => setTimeout(r, 300));
-  execFileSync("tmux", [...socket, "send-keys", "-t", `=${target.name}:`, "Enter"]);
+  execFileSync("tmux", [...OWN_TMUX, "send-keys", "-t", `=${target}:`, "Enter"]);
 }
 
 /** Types a message into the dispatcher as if Vedran typed it (typed, not pasted, so it counts as his). */
@@ -146,7 +134,7 @@ export async function say(text: string, config: Config = loadConfig()): Promise<
   // a Settings Warning on 2.1.334 ate a message). Refuse, so the bubble shows "failed" with what to do.
   const dialog = startupDialogOnScreen(screen(target));
   if (dialog === "trust") throw new Error("Switchboard is waiting at a trust prompt. Press Trust it above, then Retry.");
-  if (dialog) throw new Error(`Switchboard is stuck on a startup settings dialog. Answer it first (sb attach ${target.name}), then Retry.`);
+  if (dialog) throw new Error(`Switchboard is stuck on a startup settings dialog. Answer it first (sb attach ${target}), then Retry.`);
   await typeInto(target, text, config, "Switchboard");
 }
 
@@ -159,7 +147,7 @@ export async function sayTo(sessionId: string, text: string, config: Config = lo
   if (isDispatcher(s)) throw new Error("Talk to Switchboard in the main chat");
   if (quick && isBlocked(s.cwd, config)) throw new Error("Quick replies are off for this folder (blocked). Answer it in its own terminal.");
   if (!s.tmux) throw new Error(`${s.name} doesn't run in tmux, so it can't be typed into from here. Open it in a terminal.`);
-  await typeInto({ name: s.tmux.split(":")[0], pocket: s.tmux.startsWith("pk-") }, text, config, s.name);
+  await typeInto(s.tmux.split(":")[0], text, config, s.name);
 }
 
 /**
@@ -173,11 +161,11 @@ export async function clearInput(sessionId: string, expected: string, config: Co
   if (!s) throw new GoneError("That session isn't running any more");
   if (isBlocked(s.cwd, config)) throw refuse("Off for this folder (blocked). Clear it in its own terminal.", 403);
   if (!s.tmux) throw refuse(`${s.name} doesn't run in tmux, so its input box can't be cleared from here.`, 409);
-  const target = { name: s.tmux.split(":")[0], pocket: s.tmux.startsWith("pk-") };
+  const target = s.tmux.split(":")[0];
   const draft = draftOf(target);
   if (!draft) return { cleared: false };
   if (noSpace(draft) !== noSpace(expected)) throw refuse(`${s.name}'s input box holds something else now (“${clip60(draft)}”), so it was left alone. Clear it in the Terminal view.`, 409);
-  execFileSync("tmux", [...tmuxSocket(target), "send-keys", "-t", `=${target.name}:`, "-N", String(draft.length + 4), "BSpace"], QUIET);
+  execFileSync("tmux", [...OWN_TMUX, "send-keys", "-t", `=${target}:`, "-N", String(draft.length + 4), "BSpace"], QUIET);
   for (let i = 0; i < 10 && draftOf(target); i++) await new Promise((r) => setTimeout(r, 100));
   if (draftOf(target)) throw refuse(`Couldn't clear ${s.name}'s input box. Clear it in the Terminal view.`, 409);
   return { cleared: true };
@@ -199,7 +187,7 @@ export async function sendByName(name: string, text: string, config: Config = lo
   const blocked = isBlocked(s.cwd, config);
   if (blocked) throw new Error(`BLOCKED: ${s.cwd} matches "${blocked}". Vedran talks to that session himself.`);
   if (!s.tmux) throw new Error(`${s.name} doesn't run in tmux, so it can't be typed into. Tell Vedran to use it directly.`);
-  await typeInto({ name: s.tmux.split(":")[0], pocket: s.tmux.startsWith("pk-") }, text, config);
+  await typeInto(s.tmux.split(":")[0], text, config);
   return `sent to ${s.name} (${s.profile})`;
 }
 
@@ -229,7 +217,7 @@ export async function pressKey(sessionId: string, key: string, config: Config = 
   const name = s.tmux.split(":")[0];
   // Switchboard itself: only an answer to the permission dialog it shows right now (the page's buttons for it).
   if (isDispatcher(s) && !permissionKeys(captureScreen(s.tmux)).includes(key)) throw refuse("Switchboard isn't showing a permission prompt with that option any more", 409);
-  execFileSync("tmux", [...socketFor(name), "send-keys", "-t", `=${name}:`, ...args], QUIET);
+  execFileSync("tmux", [...OWN_TMUX, "send-keys", "-t", `=${name}:`, ...args], QUIET);
 }
 
 /** A refusal the map shows as it is (HTTP status; `blocked` tells the page to stop asking). */
@@ -248,7 +236,7 @@ export function sessionScreen(sessionId: string, config: Config = loadConfig()):
   const name = s.tmux.split(":")[0];
   let screen: string;
   try {
-    screen = execFileSync("tmux", [...socketFor(name), "capture-pane", "-e", "-p", "-t", `=${name}:`], QUIET);
+    screen = execFileSync("tmux", [...OWN_TMUX, "capture-pane", "-e", "-p", "-t", `=${name}:`], QUIET);
   } catch {
     throw new GoneError(`${s.name}'s terminal isn't there any more`);
   }
@@ -276,7 +264,7 @@ export function dispatcherFeed(config: Config = loadConfig()) {
     feed.needsTrust = TRUST_PROMPT.test(shown);
     feed.startupDialog = !feed.needsTrust && startupDialogOnScreen(shown) === "settings";
   }
-  if (target) feed.attach = target.pocket ? `tmux -L pocket attach -t ${target.name}` : `sb attach ${target.name}`;
+  if (target) feed.attach = `sb attach ${target}`;
   if (!me?.transcript || !existsSync(me.transcript)) return feed;
 
   Object.assign(feed, readChat(me.transcript, me.cwd, 120));

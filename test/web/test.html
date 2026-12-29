@@ -300,7 +300,7 @@ const HELPERS = () => {
   });
 
   // ---- session sheet: terminal view, quick keys, standing chips. The test server's tmux wrapper answers for
-  // pk-claude-beta (test/browser.ts); nothing reaches a real tmux server. ----
+  // sb-claude-beta (test/browser.ts); nothing reaches a real tmux server. ----
   await check("terminal view: Chat / Terminal toggle shows the pane as escaped coloured text, monospace, pinned to the bottom", A, async () => {
     localStorage.removeItem("sb-view"); sheetView = "chat";
     select(T.node("Beta").s.sessionId); await T.sleep(100);

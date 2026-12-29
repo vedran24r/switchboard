@@ -204,25 +204,25 @@ test("asks: a permission dialog's title and command come from between its top ru
 test("dispatcher permission prompt: shown as its ask, answered only with an option on screen", async () => {
   const dialog = `${"─".repeat(40)}\n Bash command\n   sb ls --json\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n`;
   await withFakeTmux(async (log) => {
-    await withExtraSession({ configDir: ".claude", name: "Disp", cwd: path.join(fx.state, "dispatcher"), tmux: "pk-claude-disp:@5.%5", status: "waiting" }, async (id) => {
+    await withExtraSession({ configDir: ".claude", name: "Disp", cwd: path.join(fx.state, "dispatcher"), tmux: "sb-claude-disp:@5.%5", status: "waiting" }, async (id) => {
       const d = listSessions(config).find((s) => s.sessionId === id)!;
       assert.deepEqual([d.ask?.tool, d.ask?.detail, d.ask?.options.map((o) => o.key)], ["Bash command", "sb ls --json", ["1", "2"]]);
       await pressKey(id, "1", config);
-      assert.match(log(), /send-keys -t =pk-claude-disp: -l 1$/m);
+      assert.match(log(), /send-keys -t =sb-claude-disp: -l 1$/m);
       const sent = log();
       for (const k of ["3", "esc", "enter"]) await assert.rejects(pressKey(id, k, config), (e: any) => e.status === 409, k);
       assert.equal(log().split("send-keys").length, sent.split("send-keys").length, "nothing else typed into Switchboard");
     });
-  }, { "pk-claude-disp": dialog });
+  }, { "sb-claude-disp": dialog });
 });
 
 test("blocked folder: a permission dialog's command stays off the page", async () => {
   await withFakeTmux(async () => {
-    await withExtraSession({ configDir: ".claude", name: "Secret", cwd: fx.folders.client, tmux: "pk-claude-secret:@6.%6", status: "waiting" }, async (id) => {
+    await withExtraSession({ configDir: ".claude", name: "Secret", cwd: fx.folders.client, tmux: "sb-claude-secret:@6.%6", status: "waiting" }, async (id) => {
       const s = listSessions(config).find((x) => x.sessionId === id)!;
       assert.deepEqual([s.ask?.kind, s.ask?.tool, s.ask?.detail, s.askBlocked], ["permission", undefined, undefined, true]);
     });
-  }, { "pk-claude-secret": " Bash command\n   cat secrets.json\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n" });
+  }, { "sb-claude-secret": " Bash command\n   cat secrets.json\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n" });
 });
 
 test("auto mode: approveKey picks a plain Yes, never No or 'don't ask again', and only on a real permission dialog", () => {
@@ -249,11 +249,11 @@ test("auto mode: arming is refused for blocked folders, Switchboard, and non-tmu
 test("auto mode: an armed session's permission dialog is answered Yes once, logged; blocked/unarmed ones are left alone", async () => {
   const dialog = " Bash command\n   gh pr list\n Do you want to proceed?\n ❯ 1. Yes\n   2. No, tell Claude what to do (esc)\n";
   await withFakeTmux(async (log) => {
-    await withExtraSession({ configDir: ".claude", name: "Vibe", cwd: fx.folders.a, tmux: "pk-claude-vibe:@8.%8", status: "waiting" }, async (id) => {
+    await withExtraSession({ configDir: ".claude", name: "Vibe", cwd: fx.folders.a, tmux: "sb-claude-vibe:@8.%8", status: "waiting" }, async (id) => {
       setAuto(id, true, config);
       assert.ok(listAuto(config).includes(id));
       await autoApproveTick(config);
-      assert.match(log(), /send-keys -t =pk-claude-vibe: -l 1$/m, "pressed 1 (Yes)");
+      assert.match(log(), /send-keys -t =sb-claude-vibe: -l 1$/m, "pressed 1 (Yes)");
       const pressed = log().split("send-keys").length;
       await autoApproveTick(config); // same dialog still on screen: pressed once, not again
       assert.equal(log().split("send-keys").length, pressed, "not pressed twice for the same dialog");
@@ -263,18 +263,18 @@ test("auto mode: an armed session's permission dialog is answered Yes once, logg
       await autoApproveTick(config);
       assert.equal(log().split("send-keys").length, pressed, "nothing pressed once auto mode is off");
     });
-  }, { "pk-claude-vibe": dialog });
+  }, { "sb-claude-vibe": dialog });
 });
 
 test("auto mode: a dialog with no plain Yes is left for Vedran even when armed", async () => {
   await withFakeTmux(async (log) => {
-    await withExtraSession({ configDir: ".claude", name: "Careful", cwd: fx.folders.a, tmux: "pk-claude-careful:@9.%9", status: "waiting" }, async (id) => {
+    await withExtraSession({ configDir: ".claude", name: "Careful", cwd: fx.folders.a, tmux: "sb-claude-careful:@9.%9", status: "waiting" }, async (id) => {
       setAuto(id, true, config);
       await autoApproveTick(config);
-      assert.ok(!/send-keys -t =pk-claude-careful:/.test(log()), "a 'don't ask again'-only dialog isn't auto-pressed");
+      assert.ok(!/send-keys -t =sb-claude-careful:/.test(log()), "a 'don't ask again'-only dialog isn't auto-pressed");
       setAuto(id, false, config);
     });
-  }, { "pk-claude-careful": " Edit file\n   big change\n Do you want to proceed?\n ❯ 1. Yes, and don't ask again this session\n   2. No\n" });
+  }, { "sb-claude-careful": " Edit file\n   big change\n Do you want to proceed?\n ❯ 1. Yes, and don't ask again this session\n   2. No\n" });
 });
 
 test("one session in two processes (a takeover and its original): the tmux one is the row, even when older", async () => {
@@ -450,9 +450,9 @@ test("AskUserQuestion: a card in the chat with its answer; waiting on you while 
   assert.equal(s.ask?.question, "Ship it now?");
 });
 
-test("typing into leftover Pocket sessions (pk-*): straight into tmux -L pocket, any name; ended sessions say so", async () => {
+test("typing into a session: straight into our tmux, any name (uppercase too); ended sessions say so", async () => {
   const { chmodSync, readFileSync: read } = await import("node:fs");
-  const dir = mkdtempSync(path.join(os.tmpdir(), "sb-pk-"));
+  const dir = mkdtempSync(path.join(os.tmpdir(), "sb-type-"));
   // A fake tmux that logs its arguments.
   const bin = path.join(dir, "bin"); mkdirSync(bin);
   const log = path.join(dir, "tmux.log");
@@ -462,11 +462,11 @@ test("typing into leftover Pocket sessions (pk-*): straight into tmux -L pocket,
     await sayTo(byName.Beta.sessionId, "lowercase", config);
     await sayTo(byName["repo-abc-12-93"].sessionId, "both 1", config);
     const typed = read(log, "utf8");
-    assert.match(typed, /-L pocket send-keys -t =pk-claude-beta: -l -- lowercase/);
-    assert.match(typed, /-L pocket send-keys -t =pk-claude-repo-ABC-12: -l -- both 1/, "typed into Pocket's tmux");
-    assert.match(typed, /send-keys -t =pk-claude-repo-ABC-12: Enter/);
+    assert.match(typed, /-f \S+ send-keys -t =sb-claude-beta: -l -- lowercase/);
+    assert.match(typed, /-f \S+ send-keys -t =sb-claude-repo-ABC-12: -l -- both 1/, "typed into our tmux");
+    assert.match(typed, /send-keys -t =sb-claude-repo-ABC-12: Enter/);
     await pressKey(byName["repo-abc-12-93"].sessionId, "1", config);
-    assert.match(read(log, "utf8"), /send-keys -t =pk-claude-repo-ABC-12: -l 1/);
+    assert.match(read(log, "utf8"), /send-keys -t =sb-claude-repo-ABC-12: -l 1/);
     await assert.rejects(sayTo("no-such-session", "hi", config), (e: any) => e.gone === true && /isn't running any more/.test(e.message));
   } finally { process.env.PATH = oldPath; }
 });
@@ -480,7 +480,7 @@ test("quick keys: page names → tmux key names; nothing else is a key", async (
 });
 
 /**
- * A fake tmux on PATH that logs its arguments; capture-pane answers for pk-claude-beta, and for each name in `screens`
+ * A fake tmux on PATH that logs its arguments; capture-pane answers for sb-claude-beta, and for each name in `screens`
  * with that text. Never the real server.
  */
 async function withFakeTmux(fn: (log: () => string) => Promise<void>, screens: Record<string, string> = {}) {
@@ -488,7 +488,7 @@ async function withFakeTmux(fn: (log: () => string) => Promise<void>, screens: R
   const dir = mkdtempSync(path.join(os.tmpdir(), "sb-tmux-")), bin = path.join(dir, "bin"), log = path.join(dir, "tmux.log");
   mkdirSync(bin); writeFileSync(log, "");
   const extra = Object.entries(screens).map(([name, text], i) => (writeFileSync(path.join(dir, `screen${i}`), text), `  *capture-pane*=${name}:*) cat ${path.join(dir, `screen${i}`)} ;;\n`)).join("");
-  writeFileSync(path.join(bin, "tmux"), `#!/bin/sh\necho "$@" >> ${log}\ncase "$*" in\n  *capture-pane*=pk-claude-beta:*) printf '\\033[1;31mred\\033[0m <b>&amp;\\n\\n\\n' ;;\n${extra}  *capture-pane*) exit 1 ;;\nesac\n`);
+  writeFileSync(path.join(bin, "tmux"), `#!/bin/sh\necho "$@" >> ${log}\ncase "$*" in\n  *capture-pane*=sb-claude-beta:*) printf '\\033[1;31mred\\033[0m <b>&amp;\\n\\n\\n' ;;\n${extra}  *capture-pane*) exit 1 ;;\nesac\n`);
   chmodSync(path.join(bin, "tmux"), 0o755);
   const oldPath = process.env.PATH; process.env.PATH = `${bin}:${oldPath}`;
   try { await fn(() => read(log, "utf8")); } finally { process.env.PATH = oldPath; }
@@ -496,10 +496,10 @@ async function withFakeTmux(fn: (log: () => string) => Promise<void>, screens: R
 
 test("quick keys: pressed in the session's own tmux; guards kept (blocked, dispatcher, not in tmux, unknown)", async () => {
   await withFakeTmux(async (log) => {
-    // Every key goes straight to tmux; pk-* sessions live on -L pocket.
+    const OWN = `-L ${TEST_SOCKET} -f ${path.join(import.meta.dirname, "..", "tmux.conf")}`;
     for (const k of ["up", "down", "left", "right", "space", "tab", "stab", "ctrlc", "esc", "enter", "3", "7"]) await pressKey(byName.Beta.sessionId, k, config);
     const lines = log().trim().split("\n");
-    assert.deepEqual(lines, ["Up", "Down", "Left", "Right", "Space", "Tab", "BTab", "C-c", "Escape", "Enter", "-l 3", "-l 7"].map((k) => `-L pocket send-keys -t =pk-claude-beta: ${k}`));
+    assert.deepEqual(lines, ["Up", "Down", "Left", "Right", "Space", "Tab", "BTab", "C-c", "Escape", "Enter", "-l 3", "-l 7"].map((k) => `${OWN} send-keys -t =sb-claude-beta: ${k}`));
     await assert.rejects(pressKey(byName.Client.sessionId, "ctrlc", config), /Quick replies are off/);
     await assert.rejects(pressKey(byName.Switchboard.sessionId, "esc", config), /doesn't run in tmux/);
     await assert.rejects(pressKey(byName.Waiting.sessionId, "stab", config), /doesn't run in tmux/);
@@ -513,7 +513,7 @@ test("terminal view: capture-pane -e of the session's pane; refused for blocked 
   const { sessionScreen } = await import("../src/dispatcher.ts");
   await withFakeTmux(async (log) => {
     assert.deepEqual(sessionScreen(byName.Beta.sessionId, config), { screen: "\x1b[1;31mred\x1b[0m <b>&amp;" }, "colours kept, trailing blank lines trimmed");
-    assert.match(log(), /^-L pocket capture-pane -e -p -t =pk-claude-beta:$/m);
+    assert.match(log(), /^-L \S+ -f \S+ capture-pane -e -p -t =sb-claude-beta:$/m);
     assert.throws(() => sessionScreen(byName.Client.sessionId, config), (e: any) => e.status === 403 && e.blocked === true && /off for this folder \(blocked\)/.test(e.message));
     assert.throws(() => sessionScreen(byName.Switchboard.sessionId, config), (e: any) => e.status === 403);
     assert.throws(() => sessionScreen(byName.Waiting.sessionId, config), (e: any) => e.status === 409 && /doesn't run in tmux/.test(e.message));
@@ -773,8 +773,8 @@ test("rename: types /rename <name> into its tmux; refused when blocked, not in t
   const { renameSession } = await import("../src/actions.ts");
   await withFakeTmux(async (log) => {
     assert.deepEqual(await renameSession(byName.Beta.sessionId, "  Sam's\nrun $(x)  ", config), { name: "Sam's run $(x)" });
-    assert.match(log(), /-L pocket send-keys -t =pk-claude-beta: -l -- \/rename Sam's run \$\(x\)\n/, "typed literally, newline flattened");
-    assert.match(log(), /send-keys -t =pk-claude-beta: Enter/);
+    assert.match(log(), /-f \S+ send-keys -t =sb-claude-beta: -l -- \/rename Sam's run \$\(x\)\n/, "typed literally, newline flattened");
+    assert.match(log(), /send-keys -t =sb-claude-beta: Enter/);
     const before = log();
     await assert.rejects(renameSession(byName.Client.sessionId, "x", config), (e: any) => e.status === 403 && e.blocked === true);
     await assert.rejects(renameSession(byName.Compacted.sessionId, "x", config), (e: any) => e.status === 409 && /doesn't run in tmux/.test(e.message));
@@ -785,14 +785,14 @@ test("rename: types /rename <name> into its tmux; refused when blocked, not in t
   });
 });
 
-test("end: kill-session only for sb-* (our socket) and pk-* (Pocket's); anything else refused before tmux", async () => {
+test("end: kill-session only for sb-* (our socket); anything else refused before tmux", async () => {
   const { endSession, ENDABLE } = await import("../src/actions.ts");
   const { OWN_TMUX } = await import("../src/tmux.ts");
-  for (const ok of ["sb-claude-alpha", "pk-claude-repo-ABC-12"]) assert.ok(ENDABLE.test(ok), ok);
-  for (const bad of ["switchboard", "work", "sb-", "pk-x;rm", "sb-a b", "xsb-a", "-L"]) assert.ok(!ENDABLE.test(bad), bad);
+  for (const ok of ["sb-claude-alpha", "sb-claude-repo-ABC-12"]) assert.ok(ENDABLE.test(ok), ok);
+  for (const bad of ["switchboard", "work", "sb-", "pk-claude-beta", "sb-x;rm", "sb-a b", "xsb-a", "-L"]) assert.ok(!ENDABLE.test(bad), bad);
   await withFakeTmux(async (log) => {
-    assert.deepEqual(endSession(byName.Beta.sessionId, config), { ended: "pk-claude-beta" });
-    assert.match(log(), /^-L pocket kill-session -t =pk-claude-beta:$/m);
+    assert.deepEqual(endSession(byName.Beta.sessionId, config), { ended: "sb-claude-beta" });
+    assert.match(log(), /^-L \S+ -f \S+ kill-session -t =sb-claude-beta:$/m);
     await withExtraSession({ configDir: ".claude", name: "Mirza", cwd: fx.folders.a, tmux: "sb-claude-alpha:@1.%1" }, async (id) => {
       assert.deepEqual(endSession(id, config), { ended: "sb-claude-alpha" });
       assert.ok(log().includes(`${OWN_TMUX.join(" ")} kill-session -t =sb-claude-alpha:`), "our own socket");
@@ -961,13 +961,13 @@ test("trust prompt: a spawned session waiting at it is listed (not when blocked 
     { name: "Alpha new", cwd: fx.folders.a, profile: "claude", attach: "sb attach sb-claude-alpha-9", at },
     { name: "Client new", cwd: fx.folders.client, profile: "claude", attach: "sb attach sb-claude-client-x-9", at },
     { name: "Old one", cwd: fx.folders.a, profile: "claude", attach: "sb attach sb-claude-alpha-9", at: at - 7 * 3_600_000 },
-    { name: "Beta", cwd: fx.folders.b, profile: "claude", attach: "tmux -L pocket attach -t pk-claude-beta", at },
+    { name: "Beta", cwd: fx.folders.b, profile: "claude", attach: "sb attach sb-claude-beta", at },
   ].map((e) => JSON.stringify(e)).join("\n") + "\n");
   try {
     await waitFor(() => waitingForTrust(config).length > 0);
     assert.deepEqual(waitingForTrust(config).map((w) => [w.name, w.tmux]), [["Alpha new", "sb-claude-alpha-9"]]);
     assert.throws(() => trustSession("sb-claude-client-x-9", config), (e: any) => e.status === 404, "blocked: never typed into");
-    assert.throws(() => trustSession("pk-claude-beta", config), (e: any) => e.status === 404, "registered: not waiting");
+    assert.throws(() => trustSession("sb-claude-beta", config), (e: any) => e.status === 404, "registered: not waiting");
     assert.deepEqual(trustSession("sb-claude-alpha-9", config), { trusted: "Alpha new" });
     await waitFor(() => existsSync(keys) && readFileSync(keys, "utf8").length > 0);
     assert.match(readFileSync(keys, "utf8"), /\x1b(\[|O)B/, "Down arrow sent");
@@ -1294,7 +1294,7 @@ test("answerPicker: keys go to the session's own tmux pane, checked by capture-p
     assert.deepEqual(await answerPicker(s.sessionId, ["Ship it now?"], [{ picks: [1] }], config, opts), { ok: true, answers: ["Wait for review"] });
     const st = state();
     assert.deepEqual([st.keys, st.closed], [["Down", "Enter"], "submitted"]);
-    assert.ok(st.calls.every((c: string) => c.startsWith("-L pocket ") && c.includes("-t =pk-claude-repo-ABC-12:")), "only its own pane, on Pocket's socket");
+    assert.ok(st.calls.every((c: string) => c.startsWith(`-L ${TEST_SOCKET} `) && c.includes("-t =sb-claude-repo-ABC-12:")), "only its own pane, on our socket");
     assert.ok(st.calls.filter((c: string) => c.includes("capture-pane -p")).length >= 3, "the screen was checked between keys");
     // The transcript still says it's asking, but the picker is gone: refused, nothing pressed.
     await assert.rejects(answerPicker(s.sessionId, ["Ship it now?"], [{ picks: [0] }], config, { timeoutMs: 200, pollMs: 20 }), (e: any) => e.status === 409 && e.message === "Couldn't answer automatically, use the Terminal tab");
@@ -1349,10 +1349,10 @@ test("handoff: /handoff → (turn over, file on disk) /clear → (new sessionId,
   add({ type: "user", timestamp: at(Date.now() - 60_000), message: { role: "user", content: "<command-name>/handoff</command-name>" } },
     { type: "assistant", timestamp: at(Date.now() - 59_000), message: { content: [{ type: "text", text: "Handoff written: /old/handoffs/old.md" }] } },
     { type: "system", subtype: "turn_duration", timestamp: at(Date.now() - 59_000) });
-  const typed = (log: string) => [...log.matchAll(/send-keys -t =pk-claude-handy: -l -- (.+)$/gm)].map((m) => m[1]);
+  const typed = (log: string) => [...log.matchAll(/send-keys -t =sb-claude-handy: -l -- (.+)$/gm)].map((m) => m[1]);
   try {
     await withFakeTmux(async (log) => {
-      await withExtraSession({ configDir: ".claude", name: "Handy", cwd: fx.folders.a, tmux: "pk-claude-handy:@7.%7", status: "idle" }, async (id) => {
+      await withExtraSession({ configDir: ".claude", name: "Handy", cwd: fx.folders.a, tmux: "sb-claude-handy:@7.%7", status: "idle" }, async (id) => {
         const job = await startHandoff(id, config);
         assert.deepEqual(typed(log()), ["/handoff"]);
         await assert.rejects(startHandoff(id, config), /already being handed off/);
@@ -1372,7 +1372,7 @@ test("handoff: /handoff → (turn over, file on disk) /clear → (new sessionId,
         await handoffTick(config);
         assert.deepEqual(typed(log()), ["/handoff", "/clear"], "waits for the fresh conversation; /clear typed once");
         // /clear: same process and pane, new sessionId.
-        writeFileSync(path.join(home, ".claude", "sessions", "Handy.json"), JSON.stringify({ pid: process.pid, sessionId: "handy-3333-4444", cwd: fx.folders.a, kind: "interactive", name: "Handy", status: "idle", tmux: "pk-claude-handy:@7.%7", updatedAt: Date.now() }));
+        writeFileSync(path.join(home, ".claude", "sessions", "Handy.json"), JSON.stringify({ pid: process.pid, sessionId: "handy-3333-4444", cwd: fx.folders.a, kind: "interactive", name: "Handy", status: "idle", tmux: "sb-claude-handy:@7.%7", updatedAt: Date.now() }));
         await handoffTick(config);
         assert.deepEqual(typed(log()), ["/handoff", "/clear", `Read ${note} and continue.`]);
         const done = listHandoffs().find((j) => j.sessionId === id)!;
@@ -1390,7 +1390,7 @@ test("handoff: a turn that ends without a handoff file stops the job; nothing is
   writeFileSync(transcript, "");
   try {
     await withFakeTmux(async (log) => {
-      await withExtraSession({ configDir: ".claude", name: "Nofile", cwd: fx.folders.a, tmux: "pk-claude-nofile:@6.%6", status: "idle" }, async (id) => {
+      await withExtraSession({ configDir: ".claude", name: "Nofile", cwd: fx.folders.a, tmux: "sb-claude-nofile:@6.%6", status: "idle" }, async (id) => {
         await startHandoff(id, config);
         appendFileSync(transcript, [
           { type: "user", message: { content: "<command-name>/handoff</command-name>" } },
@@ -1413,13 +1413,13 @@ test("auto handoff: starts only when armed, over the limit and idle long enough;
   const slug = fx.folders.a.replace(/[^a-zA-Z0-9]/g, "-");
   const transcript = path.join(home, ".claude", "projects", slug, "bigone-1111-2222.jsonl");
   const big = (at: number) => JSON.stringify({ type: "assistant", timestamp: new Date(at).toISOString(), message: { model: "claude-test", content: [{ type: "text", text: "done" }], usage: { input_tokens: 10, cache_read_input_tokens: 400_000 } } }) + "\n";
-  const typed = (log: string) => [...log.matchAll(/send-keys -t =pk-claude-bigone: -l -- (.+)$/gm)].map((m) => m[1]);
+  const typed = (log: string) => [...log.matchAll(/send-keys -t =sb-claude-bigone: -l -- (.+)$/gm)].map((m) => m[1]);
   const old = Date.now() - 10 * 60_000;
   try {
     await withFakeTmux(async (log) => {
       // Recent activity: armed and over the limit, but not idle long enough yet.
       writeFileSync(transcript, big(Date.now()));
-      await withExtraSession({ configDir: ".claude", name: "Bigone", cwd: fx.folders.a, tmux: "pk-claude-bigone:@5.%5", status: "idle" }, async (id) => {
+      await withExtraSession({ configDir: ".claude", name: "Bigone", cwd: fx.folders.a, tmux: "sb-claude-bigone:@5.%5", status: "idle" }, async (id) => {
         assert.throws(() => setAutoHandoff(byName.Client.sessionId, true, config), (e: any) => e.status === 403);
         await autoHandoffTick(config);
         assert.deepEqual(typed(log()), [], "not armed: nothing");
@@ -1430,7 +1430,7 @@ test("auto handoff: starts only when armed, over the limit and idle long enough;
       });
       // Idle 10 minutes (transcript and registry both old): it starts.
       writeFileSync(transcript, big(old)); utimesSync(transcript, old / 1000, old / 1000);
-      await withExtraSession({ configDir: ".claude", name: "Bigone", cwd: fx.folders.a, tmux: "pk-claude-bigone:@5.%5", status: "idle", updatedAt: old }, async (id) => {
+      await withExtraSession({ configDir: ".claude", name: "Bigone", cwd: fx.folders.a, tmux: "sb-claude-bigone:@5.%5", status: "idle", updatedAt: old }, async (id) => {
         await autoHandoffTick(config);
         assert.deepEqual(typed(log()), ["/handoff"]);
         await autoHandoffTick(config);
@@ -1444,9 +1444,9 @@ test("auto handoff: starts only when armed, over the limit and idle long enough;
       });
     });
     // The arm moves to the new sessionId when a handoff finished (done job with newSessionId).
-    await withExtraSession({ configDir: ".claude", name: "Moved", cwd: fx.folders.a, tmux: "pk-claude-moved:@4.%4", status: "idle", sessionId: "moved-new-0000" }, async () => {
+    await withExtraSession({ configDir: ".claude", name: "Moved", cwd: fx.folders.a, tmux: "sb-claude-moved:@4.%4", status: "idle", sessionId: "moved-new-0000" }, async () => {
       writeFileSync(path.join(fx.state, "handoff-auto.json"), JSON.stringify({ "moved-old-0000": Date.now() }));
-      writeFileSync(path.join(fx.state, "handoff-jobs.json"), JSON.stringify([{ sessionId: "moved-old-0000", newSessionId: "moved-new-0000", pid: process.pid, tmux: "pk-claude-moved", name: "Moved", transcript: "", offset: 0, startedAt: Date.now(), step: "done", stepAt: Date.now() }]));
+      writeFileSync(path.join(fx.state, "handoff-jobs.json"), JSON.stringify([{ sessionId: "moved-old-0000", newSessionId: "moved-new-0000", pid: process.pid, tmux: "sb-claude-moved", name: "Moved", transcript: "", offset: 0, startedAt: Date.now(), step: "done", stepAt: Date.now() }]));
       assert.deepEqual(listAutoHandoff(config), ["moved-new-0000"]);
     });
   } finally { rmSync(transcript, { force: true }); writeFileSync(path.join(fx.state, "handoff-auto.json"), "{}"); writeFileSync(path.join(fx.state, "handoff-jobs.json"), "[]"); }
@@ -1470,13 +1470,13 @@ test("handoff: unsent text in the input box blocks it (Claude's dim suggestion d
   const old = Date.now() / 1000 - 3600; utimesSync(note, old, old);
   try {
     await withFakeTmux(async (log) => {
-      await withExtraSession({ configDir: ".claude", name: "Drafty", cwd: fx.folders.a, tmux: "pk-claude-drafty:@3.%3", status: "idle" }, async (id) => {
+      await withExtraSession({ configDir: ".claude", name: "Drafty", cwd: fx.folders.a, tmux: "sb-claude-drafty:@3.%3", status: "idle" }, async (id) => {
         await assert.rejects(startHandoff(id, config), (e: any) => e.status === 409 && /unsent text.*so anything we need/.test(e.message));
         assert.doesNotMatch(log(), /send-keys/, "nothing typed onto the draft");
       });
-    }, { "pk-claude-drafty": box("so anything we need to add?") });
+    }, { "sb-claude-drafty": box("so anything we need to add?") });
     await withFakeTmux(async (log) => {
-      await withExtraSession({ configDir: ".claude", name: "Drafty", cwd: fx.folders.a, tmux: "pk-claude-drafty:@3.%3", status: "idle" }, async (id) => {
+      await withExtraSession({ configDir: ".claude", name: "Drafty", cwd: fx.folders.a, tmux: "sb-claude-drafty:@3.%3", status: "idle" }, async (id) => {
         await startHandoff(id, config);
         appendFileSync(transcript, [
           { type: "user", message: { content: "<command-message>handoff</command-message>\n<command-name>/handoff</command-name>" } },
@@ -1487,7 +1487,7 @@ test("handoff: unsent text in the input box blocks it (Claude's dim suggestion d
         assert.equal(listHandoffs().find((j) => j.sessionId === id)?.step, "clearing", "an unchanged handoff file is fine");
         assert.match(log(), /-l -- \/clear$/m);
       });
-    }, { "pk-claude-drafty": box("\x1b[2mRead the handoff\x1b[0m") });
+    }, { "sb-claude-drafty": box("\x1b[2mRead the handoff\x1b[0m") });
   } finally { rmSync(transcript, { force: true }); rmSync(note, { force: true }); writeFileSync(path.join(fx.state, "handoff-jobs.json"), "[]"); }
 });
 

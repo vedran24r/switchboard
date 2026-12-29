@@ -3,7 +3,7 @@ import { parsePicker, type PickerScreen } from "./asks.ts";
 import { isBlocked, loadConfig, type Config } from "./config.ts";
 import { GoneError, isDispatcher } from "./dispatcher.ts";
 import { listSessions, openQuestion } from "./sessions.ts";
-import { socketFor } from "./tmux.ts";
+import { OWN_TMUX } from "./tmux.ts";
 
 /**
  * Answering an AskUserQuestion from the map's form by pressing keys in Claude Code's real picker. How the picker
@@ -160,7 +160,7 @@ export async function answerPicker(sessionId: string, questionTexts: unknown, an
   if (qs.some((q) => !Array.isArray(q.options) || q.options.length > 8)) throw refuse(MISMATCH, 409);
   const plan = checkAnswers(qs, answers);
   if (answering.has(sessionId)) throw refuse("Already answering it", 409);
-  const name = s.tmux.split(":")[0], socket = socketFor(name), QUIET = { encoding: "utf8" as const, stdio: ["ignore", "pipe", "ignore"] as ("ignore" | "pipe")[] };
+  const name = s.tmux.split(":")[0], socket = OWN_TMUX, QUIET = { encoding: "utf8" as const, stdio: ["ignore", "pipe", "ignore"] as ("ignore" | "pipe")[] };
   const io: PickerIO = {
     screen: () => { try { return execFileSync("tmux", [...socket, "capture-pane", "-p", "-t", `=${name}:`], QUIET); } catch { return ""; } },
     press: (args) => { execFileSync("tmux", [...socket, "send-keys", "-t", `=${name}:`, ...args], QUIET); },

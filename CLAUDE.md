@@ -21,7 +21,7 @@ push. He said so 2026-12-16 ("no need to open PRs, just directly push to main al
 - `src/dispatcher.ts`: the dispatcher is an interactive session "Switchboard" in tmux; the page types into it and reads its
   transcript. Also typing/keys/screen for any session (`typeInto`, `pressKey`, `sessionScreen`).
 - `src/spawn.ts`: guarded spawn into our own tmux (`tmux -L switchboard`, names `sb-<profile>-<folder>`), or `claude --bg`.
-  `bin/sb-run` = `sb run`, which `claude()` in ~/.zshrc calls. Leftover `pk-*` sessions live on `tmux -L pocket` (`socketFor`).
+  `bin/sb-run` = `sb run`, which `claude()` in ~/.zshrc calls. Every session we drive is on that one tmux server (`OWN_TMUX`).
 - `src/asks.ts` reads screens (pickers, permission dialogs, trust/settings prompts, input box); `src/picker.ts` drives pickers;
   `src/actions.ts` End/Take over/Trust/＋ New; `src/auto.ts` auto-approve; `src/handoff.ts` ↻ Handoff; `src/access.ts` phone access.
 - Tests: `SWITCHBOARD_TEST_PORT=8798 npm test > <scratchpad>/t.log 2>&1`, then grep. Unit tests use fake tmux/claude

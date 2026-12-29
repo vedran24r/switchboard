@@ -6,7 +6,7 @@ import { GoneError, dispatcherStartup, isDispatcher, sayTo } from "./dispatcher.
 import { ON_CONTINUE, SETTINGS_WARNING, TRUST_PROMPT, managedAllowWarning } from "./asks.ts";
 import { listSessions, processesOf, type Session } from "./sessions.ts";
 import { spawnSession, startInOwnTmux, type SpawnResult } from "./spawn.ts";
-import { socketFor, uniqueName } from "./tmux.ts";
+import { OWN_TMUX, uniqueName } from "./tmux.ts";
 
 /**
  * What the map and the phone can do to sessions beyond typing into them: start a new one in a folder you pick,
@@ -104,8 +104,8 @@ export async function renameSession(sessionId: string, name: unknown, config: Co
   return { name: clean };
 }
 
-/** tmux sessions End may close: ours (sb-*, `tmux -L switchboard`) and Pocket's (pk-*, `tmux -L pocket`). Nothing else. */
-export const ENDABLE = /^(sb|pk)-[A-Za-z0-9._-]+$/;
+/** tmux sessions End may close: ours (sb-*, `tmux -L switchboard`). Nothing else. */
+export const ENDABLE = /^sb-[A-Za-z0-9._-]+$/;
 
 /**
  * Asks a claude outside tmux to exit (SIGTERM: it leaves cleanly and its terminal is back at the shell). Only when the
@@ -123,17 +123,17 @@ function stopProcess(p: { pid: number; procStart?: string }): boolean {
 
 /**
  * End: closes the session everywhere it runs, or its row would fall back to the copy that's left. Its tmux session is
- * killed (sb-* and pk-* only) and a claude in a plain terminal (never taken over, or the original of a takeover) is asked
+ * killed (sb-* only) and a claude in a plain terminal (never taken over, or the original of a takeover) is asked
  * to exit. The conversation stays resumable. `left`: copies it couldn't close.
  */
 export function endSession(sessionId: string, config: Config = loadConfig()): { ended: string; left?: number } {
   const s = findSession(sessionId, config);
   const name = s.tmux?.split(":")[0];
-  if (name && !ENDABLE.test(name)) throw refuse(`"${name}" isn't a Switchboard (sb-*) or Pocket (pk-*) session, so it isn't ended from here.`, 403);
+  if (name && !ENDABLE.test(name)) throw refuse(`"${name}" isn't a Switchboard (sb-*) session, so it isn't ended from here.`, 403);
   if (!name && s.kind === "bg") throw refuse(`${s.name} is a background session: end it with claude stop.`, 409);
   if (name) {
     try {
-      execFileSync("tmux", [...socketFor(name), "kill-session", "-t", `=${name}:`], { stdio: ["ignore", "ignore", "pipe"] });
+      execFileSync("tmux", [...OWN_TMUX, "kill-session", "-t", `=${name}:`], { stdio: ["ignore", "ignore", "pipe"] });
     } catch {
       throw new GoneError(`${s.name}'s tmux session isn't there any more`);
     }
@@ -195,9 +195,9 @@ const STARTUP_DIALOG = /Enter to confirm/i;
 // (files skipped) stays "other".
 const tmuxOf = (attach: unknown) => String(attach ?? "").match(/(?:attach -t|sb attach) (\S+)$/)?.[1];
 const tmuxAlive = (tmux: string) => {
-  try { execFileSync("tmux", [...socketFor(tmux), "has-session", "-t", `=${tmux}:`], { stdio: "ignore" }); return true; } catch { return false; }
+  try { execFileSync("tmux", [...OWN_TMUX, "has-session", "-t", `=${tmux}:`], { stdio: "ignore" }); return true; } catch { return false; }
 };
-/** spawned.jsonl entries from the last 6 h that ran in our or Pocket's tmux (ENDABLE names), oldest first. */
+/** spawned.jsonl entries from the last 6 h that ran in our tmux (ENDABLE names), oldest first. */
 type SpawnEntry = Omit<TrustWait, "kind" | "title"> & { takeover?: string };
 function recentSpawns(): SpawnEntry[] {
   const out: SpawnEntry[] = [];
@@ -214,7 +214,7 @@ function recentSpawns(): SpawnEntry[] {
 }
 const paneText = (tmux: string) => {
   try {
-    return execFileSync("tmux", [...socketFor(tmux), "capture-pane", "-p", "-t", `=${tmux}:`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    return execFileSync("tmux", [...OWN_TMUX, "capture-pane", "-p", "-t", `=${tmux}:`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   } catch { return ""; } // ended, or its tmux server isn't running
 };
 /** Which startup prompt a pane shows, if any, and its first line of text (the dialog's title). */
@@ -259,10 +259,10 @@ export function trustSession(tmux: string, config: Config = loadConfig()): { tru
   if (w.kind === "settings") {
     // Enter only while the cursor is on "1. Continue" (never "Fix with Claude" or "Exit").
     if (!ON_CONTINUE.test(paneText(tmux))) throw refuse(`${w.name}'s settings dialog doesn't have "Continue" selected. Answer it in its terminal: sb attach ${w.tmux}`, 409);
-    execFileSync("tmux", [...socketFor(tmux), "send-keys", "-t", `=${tmux}:`, "Enter"]);
+    execFileSync("tmux", [...OWN_TMUX, "send-keys", "-t", `=${tmux}:`, "Enter"]);
     return { trusted: w.name };
   }
-  execFileSync("tmux", [...socketFor(tmux), "send-keys", "-t", `=${tmux}:`, "Down", "Enter"]);
+  execFileSync("tmux", [...OWN_TMUX, "send-keys", "-t", `=${tmux}:`, "Down", "Enter"]);
   return { trusted: w.name };
 }
 
@@ -290,7 +290,7 @@ export function autoTrustTick(config: Config = loadConfig()): string[] {
     if (autoTrusted.get(w.tmux)?.title === w.title) continue;
     if (w.kind !== "trust" && !(w.kind === "settings" && managedAllowWarning(paneText(w.tmux)))) continue;
     try {
-      execFileSync("tmux", [...socketFor(w.tmux), "send-keys", "-t", `=${w.tmux}:`, ...(w.kind === "trust" ? ["Down", "Enter"] : ["Enter"])]);
+      execFileSync("tmux", [...OWN_TMUX, "send-keys", "-t", `=${w.tmux}:`, ...(w.kind === "trust" ? ["Down", "Enter"] : ["Enter"])]);
       autoTrusted.set(w.tmux, { title: w.title, at: now });
       done.push(w.tmux);
       try { mkdirSync(STATE_DIR, { recursive: true }); appendFileSync(AUTO_TRUST_LOG(), JSON.stringify({ at: now, name: w.name, tmux: w.tmux, cwd: w.cwd, title: w.title }) + "\n"); } catch {}

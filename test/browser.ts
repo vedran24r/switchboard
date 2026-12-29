@@ -62,9 +62,9 @@ if (!existsSync(CHROME)) {
 }
 try { speech(); } catch (e) { console.error("macOS `say` unavailable: voice checks will fail.", (e as Error).message); }
 
-// The fixture's sessions are pk-* (Pocket's tmux). The test server gets a tmux wrapper on PATH that never reaches the
-// real `tmux -L pocket`: it answers capture-pane for pk-claude-beta with a coloured test screen (a new "tick" line each
-// time), logs key presses, and fails anything else there. Every other socket (the suite's own) goes to the real tmux.
+// The fixture's sessions are sb-claude-*/sb-game-* on the suite's own socket. The test server gets a tmux wrapper on PATH:
+// for those fixture names it answers capture-pane for sb-claude-beta with a coloured test screen (a new "tick" line each
+// time), logs key presses, and fails anything else. Everything else goes to the real tmux (on the suite's own socket).
 const realTmux = execFileSync("sh", ["-c", "command -v tmux"], { encoding: "utf8" }).trim();
 const fakeBin = path.join(tmp, "bin");
 mkdirSync(fakeBin);
@@ -74,14 +74,15 @@ writeFileSync(path.join(fixtures, "screen.txt"), [
   "a very long line: " + "x".repeat(400),
   ...Array.from({ length: 60 }, (_, i) => `line ${i}`),
 ].join("\n") + "\n");
-// pk-claude-repo-ABC-12 (asking "Ship it now?") is the scripted picker from test/fake-picker.ts: the question form drives it.
+// sb-claude-repo-ABC-12 (asking "Ship it now?") is the scripted picker from test/fake-picker.ts: the question form drives it.
 const pickerState = path.join(tmp, "picker.json");
 writeFileSync(pickerState, JSON.stringify(newPicker([{ question: "Ship it now?", header: "Ship", multiSelect: false, options: [{ label: "Yes, ship" }, { label: "Wait for review" }] }])));
 writeFileSync(path.join(fakeBin, "tmux"), `#!/bin/sh
-if [ "$1" = "-L" ] && [ "$2" = "pocket" ]; then
+case "$*" in *=sb-claude-*|*=sb-game-*) fixture=1 ;; esac
+if [ -n "$fixture" ]; then
   case "$*" in
-    *=pk-claude-repo-ABC-12:*) exec "${process.execPath}" --disable-warning=ExperimentalWarning "${path.join(repo, "test", "fake-picker.ts")}" "$@" ;;
-    *capture-pane*=pk-claude-beta:*) n=$(cat "${tmp}/ticks" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "${tmp}/ticks"; cat "${fixtures}/screen.txt"; echo "tick $n"; exit 0 ;;
+    *=sb-claude-repo-ABC-12:*) exec "${process.execPath}" --disable-warning=ExperimentalWarning "${path.join(repo, "test", "fake-picker.ts")}" "$@" ;;
+    *capture-pane*=sb-claude-beta:*) n=$(cat "${tmp}/ticks" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "${tmp}/ticks"; cat "${fixtures}/screen.txt"; echo "tick $n"; exit 0 ;;
     *send-keys*|*kill-session*) echo "$@" >> "${tmp}/keys.log"; exit 0 ;;
   esac
   exit 1

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { socketFor } from "./tmux.ts";
+import { OWN_TMUX } from "./tmux.ts";
 
 /**
  * "Is this session waiting on Vedran, and what are the likely answers?" for the popup's quick replies.
@@ -226,7 +226,7 @@ export const permissionKeys = (screen: string): string[] => {
 export function captureScreen(tmux: string): string {
   const name = tmux.split(":")[0];
   try {
-    return execFileSync("tmux", [...socketFor(name), "capture-pane", "-p", "-t", `=${name}:`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    return execFileSync("tmux", [...OWN_TMUX, "capture-pane", "-p", "-t", `=${name}:`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   } catch {
     return "";
   }

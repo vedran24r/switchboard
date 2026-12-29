@@ -5,9 +5,6 @@ import path from "node:path";
 export const TMUX_CONF = path.join(import.meta.dirname, "..", "tmux.conf");
 export const OWN_TMUX = ["-L", process.env.SWITCHBOARD_TMUX_SOCKET || "switchboard", "-f", TMUX_CONF]; // tests use their own socket
 
-/** Which tmux server a session name lives on: Pocket's pk-*, else ours. */
-export const socketFor = (name: string) => (name.startsWith("pk-") ? ["-L", "pocket"] : OWN_TMUX);
-
 /** One shell word, safe inside `sh -c` whatever it contains ($, backticks, quotes). */
 export const shQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 

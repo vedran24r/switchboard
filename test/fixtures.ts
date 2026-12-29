@@ -84,13 +84,13 @@ export function makeFixture(home: string) {
       { type: "system", subtype: "compact_boundary", timestamp: iso(now - 40_000), compactMetadata: { preTokens: 700_000, postTokens: 12_000 } },
     ] },
     // Working, over the hand-off limit, latest step is a shell command.
-    { configDir: ".claude", name: "Beta", cwd: folders.b, status: "busy", tmux: "pk-claude-beta:@1.%1", lines: [
+    { configDir: ".claude", name: "Beta", cwd: folders.b, status: "busy", tmux: "sb-claude-beta:@1.%1", lines: [
       user("run the tests", now - 30_000, "b1"), tool("Bash", { command: "npm test\necho done" }, now - 20_000, "b2", 400_000),
     ] },
     // Waiting on a permission prompt.
     { configDir: ".claude", name: "Waiting", cwd: folders.a, status: "waiting", lines: [user("deploy?", now - 10_000, "w1"), reply("Can I run the deploy?", now - 9_000, "w2")] },
     // Auto-named, in a ticket folder: a run of tool calls, an answered AskUserQuestion, then an open one.
-    { configDir: ".claude", name: "repo-abc-12-93", cwd: folders.ticket, status: "waiting", tmux: "pk-claude-repo-ABC-12:@9.%9", lines: [
+    { configDir: ".claude", name: "repo-abc-12-93", cwd: folders.ticket, status: "waiting", tmux: "sb-claude-repo-ABC-12:@9.%9", lines: [
       user("look at the ticket", now - 60_000, "k1"),
       tool("Bash", { command: `cd ${folders.ticket}; git log --oneline -5` }, now - 59_000, "k2"),
       tool("Bash", { command: `cd ${folders.ticket} && npm test`, description: "Run the unit tests" }, now - 58_000, "k3"),
@@ -112,9 +112,9 @@ export function makeFixture(home: string) {
       user("old question", now - 10 * HOUR, "o1"), reply("old answer", now - 10 * HOUR, "o2"),
     ] },
     // In a blocked (client) folder.
-    { configDir: ".claude", name: "Client", cwd: folders.client, status: "idle", tmux: "pk-claude-client:@2.%2", lines: [reply("Should I deploy to the client?", now - 5_000, "x1")] },
+    { configDir: ".claude", name: "Client", cwd: folders.client, status: "idle", tmux: "sb-claude-client:@2.%2", lines: [reply("Should I deploy to the client?", now - 5_000, "x1")] },
     // On another profile (game), in tmux.
-    { configDir: ".claude-game", name: "Zomb", cwd: folders.game, status: "idle", tmux: "pk-game-zomb:@3.%3", lines: [reply("**Inventory** is [full](https://x.y)", now - 4_000, "z1")] },
+    { configDir: ".claude-game", name: "Zomb", cwd: folders.game, status: "idle", tmux: "sb-game-zomb:@3.%3", lines: [reply("**Inventory** is [full](https://x.y)", now - 4_000, "z1")] },
     // The dispatcher: chat lines + one route of each kind; plenty of lines for scroll tests.
     { configDir: ".claude", name: "Switchboard", cwd: dispatcherDir, status: "idle", lines: [
       ...Array.from({ length: 30 }, (_, i) => [user(`question ${i}`, now - 300_000 + i * 2000, `q${i}`), reply(`answer ${i}\n` + "line\n".repeat(4), now - 299_000 + i * 2000, `a${i}`)]).flat(),

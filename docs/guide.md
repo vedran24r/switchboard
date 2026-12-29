@@ -61,7 +61,7 @@ every Switchboard-started session gets (Claude Code 2.1.33x asks that one every 
 file imports?" in a folder whose CLAUDE.md imports files outside it. It shows as a grey ⏳ row at the top of the session
 list with **Trust it** / **Allow imports** (presses Down, Enter: the second option, "Yes"). Any other startup dialog gets
 a row without a button.
-By hand: `sb attach <sb-… name>` (or `tmux -L pocket attach -t pk-…`) and answer it there.
+By hand: `sb attach <sb-… name>` and answer it there.
 
 ## Using the page
 Three columns: the Switchboard chat (drag its right edge to resize), the session list, and the open session.
@@ -108,7 +108,7 @@ Three columns: the Switchboard chat (drag its right edge to resize), the session
 - **Session actions** (in the header of the open session or phone sheet; only where they apply):
   - **Rename:** asks for a name and types `/rename <name>` into it (tmux sessions, not `blocked` folders).
   - **End:** after a confirm, closes its tmux session (`tmux kill-session`), so Claude Code exits there; the conversation
-    stays resumable. Only `sb-*` (our tmux) and leftover `pk-*` (Pocket's tmux) sessions. By hand: `tmux -L switchboard kill-session -t <name>`.
+    stays resumable. Only `sb-*` (our tmux) sessions. By hand: `tmux -L switchboard kill-session -t <name>`.
   - **Take over:** for a session not in tmux (plain `claude` in a terminal). **Close it in its terminal first**: two copies
     writing one conversation mix it up. It's then resumed in our tmux, in its folder and profile, and can be typed into.
     It usually stops at the uploads trust prompt first: press **Trust it** on its grey row, then the row becomes typeable
@@ -172,7 +172,7 @@ A session gets a **?** (and a card in the chat) when it's waiting on you:
   - **From the Terminal tab:** ↓/↑ move, Enter picks (single) or goes on, Space ticks a box, ←/→ or Tab/⇧Tab switch
     questions; on the "Type something" row put your words in **Type text** (it types them, then Enter). Don't press Esc
     unless you mean it: it cancels the whole picker.
-  - **By hand:** `sb attach <name>` (or `tmux -L pocket attach -t pk-…` for a leftover Pocket one) and answer it in the terminal.
+  - **By hand:** `sb attach <name>` and answer it in the terminal.
 - **A question in its last message:**
   - Buttons by kind: "A, or B?" gives A and B; `Reply "2"` gives 2; numbered choices give their numbers; a yes/no
     question gives Yes / No.
@@ -294,7 +294,7 @@ npm run test:browser   # the map in headless Chrome
 - **Browser tests:** the page itself: delivery states, markdown safety, popups, the terminal view, quick keys and chips,
   settings, hands-free with synthetic speech and real Whisper, noise gate, scroll, two tabs, the phone layout, losing
   the connection, and icons. The voice checks need macOS `say`, whisper.cpp and the model. The test server gets a tmux
-  wrapper on PATH that never reaches the real `tmux -L pocket`.
+  wrapper on PATH that fakes the fixture sessions' panes (`sb-claude-*`) and passes everything else to tmux on the suite's own socket.
 
 ## Docs
 - [`mobile.md`](mobile.md): the plan for running everything from the phone and replacing Pocket Sessions, with a

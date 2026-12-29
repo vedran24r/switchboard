@@ -143,7 +143,7 @@ export function serve(port = loadConfig().port) {
           if (!req.headers.origin) return json(403, { error: "only from the map page" });
           return json(200, await answerPicker(String(body.sessionId ?? ""), body.questions, body.answers));
         }
-        // Session actions from the sheet (each refuses on its own: blocked folders, names other than sb-*/pk-*, …).
+        // Session actions from the sheet (each refuses on its own: blocked folders, names other than sb-*, …).
         if (url.pathname === "/api/session/trust") {
           if (!req.headers.origin) return json(403, { error: "only from the map page" });
           return json(200, trustSession(String(body.tmux ?? "")));

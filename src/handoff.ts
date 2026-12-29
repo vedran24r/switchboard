@@ -5,7 +5,7 @@ import { STATE_DIR, isBlocked, loadConfig, type Config } from "./config.ts";
 import { GoneError, clearInput, isDispatcher, readChat, sayTo } from "./dispatcher.ts";
 import { inputDraft } from "./asks.ts";
 import { listSessions, type Session } from "./sessions.ts";
-import { socketFor } from "./tmux.ts";
+import { OWN_TMUX } from "./tmux.ts";
 
 /**
  * One-button handoff: types `/handoff` into a session, waits for that turn to end and finds the handoff file it wrote,
@@ -158,7 +158,7 @@ export async function autoHandoffTick(config: Config = loadConfig()): Promise<vo
 export { inputDraft };
 
 function paneDraft(tmux: string): string {
-  try { return inputDraft(execFileSync("tmux", [...socketFor(tmux), "capture-pane", "-e", "-p", "-t", `=${tmux}:`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })); }
+  try { return inputDraft(execFileSync("tmux", [...OWN_TMUX, "capture-pane", "-e", "-p", "-t", `=${tmux}:`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })); }
   catch { return ""; } // can't read it: sayTo will say what's wrong
 }
 
