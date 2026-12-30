@@ -1503,7 +1503,7 @@ const HELPERS = () => {
     T.eq(r, { list: true, fileFont: "13px", actions: true, diff: [true, true, true] }, "phone changes");
     return "ok";
   });
-  await check("phone: ＋ New in Sessions → folder list (recent first, no blocked), name + prompt → spawn; guard errors shown; back to the list", P, async () => {
+  await check("phone: ＋ New in Sessions → folder list (recent first, no blocked), a tap starts it (no form); guard errors shown; it opens once it runs", P, async () => {
     setTab("list"); select(null); $("ns-done").textContent = "";
     $("newbtn-list").click();
     for (let i = 0; i < 40 && !$("ns-folders").querySelector(".nsf"); i++) await T.sleep(100);
@@ -1515,25 +1515,33 @@ const HELPERS = () => {
       history: history.state?.sb, filterFont: getComputedStyle($("ns-filter")).fontSize };
     $("ns-filter").value = "alph"; $("ns-filter").dispatchEvent(new Event("input"));
     r.filtered = labels();
-    $("ns-folders").querySelector(".nsf").click();
-    r.form = !$("ns-form").hidden && $("ns-pick").hidden; r.folder = $("ns-folder").textContent; r.placeholder = $("ns-name").placeholder;
-    r.inputFonts = [getComputedStyle($("ns-name")).fontSize, getComputedStyle($("ns-prompt")).fontSize];
     const real = window.fetch, spawns = [];
     let answer = { status: 400, body: { error: "LIMIT: 5 Switchboard sessions are alive (max 5)." } };
     window.fetch = (u, o) => { if (String(u) === "/api/spawn") { spawns.push(JSON.parse(o.body)); return Promise.resolve(new Response(JSON.stringify(answer.body), { status: answer.status })); } return real(u, o); };
     try {
-      $("ns-start").click(); await T.sleep(100);
-      // The first prompt is optional: an empty one is sent too (the session starts idle).
-      r.emptyPrompt = [spawns.length, spawns[0]?.prompt];
-      $("ns-prompt").value = "look at ABC-12 with Mirza"; $("ns-start").click();
+      const tap = () => $("ns-folders").querySelector(".nsf").click();
+      tap(); tap(); // a double tap starts one
       for (let i = 0; i < 30 && !/LIMIT/.test($("ns-error").textContent); i++) await T.sleep(50);
-      r.refused = [$("ns-error").textContent, $("newsheet").hidden];
-      answer = { status: 200, body: { name: "alpha", backend: "tmux", profile: "claude", cwd: "/x/alpha", attach: "sb attach sb-claude-alpha" } };
-      $("ns-name").value = "Sam's run"; $("ns-start").click();
-      for (let i = 0; i < 30 && !$("newsheet").hidden; i++) await T.sleep(50);
+      r.refused = [$("ns-error").textContent, $("newsheet").hidden, $("ns-folders").classList.contains("busy"), spawns.length];
+      // The new session "runs" in Beta's tmux: Beta's row is what should open.
+      const beta = T.node("Beta").s;
+      answer = { status: 200, body: { name: "alpha", backend: "tmux", profile: "claude", cwd: "/x/alpha", attach: "a", tmux: beta.tmux.split(":")[0] } };
+      tap();
+      for (let i = 0; i < 100 && selected !== beta.sessionId; i++) await T.sleep(50);
+      r.sent = spawns.map((b) => [b.cwd.endsWith("/Projects/alpha"), "name" in b, "prompt" in b]);
+      await T.sleep(300); // it stays open: no late history.back()
+      r.after = [$("newsheet").hidden, document.body.dataset.tab, selected === beta.sessionId, $("ns-done").textContent, history.state?.sb ?? null, started];
+      closePopup(); for (let i = 0; i < 20 && selected; i++) await T.sleep(50);
+      // Not in the list yet: a note, nothing opens; leaving the list means it won't pop open later.
+      answer.body.tmux = "sb-claude-not-up-yet";
+      $("newbtn-list").click();
+      for (let i = 0; i < 40 && !$("ns-folders").querySelector(".nsf"); i++) await T.sleep(100);
+      tap();
+      for (let i = 0; i < 30 && !started; i++) await T.sleep(50);
       for (let i = 0; i < 20 && history.state?.sb === "new"; i++) await T.sleep(50);
-      r.sent = spawns.map((b) => [b.cwd.endsWith("/Projects/alpha"), b.name, b.prompt]);
-      r.after = [$("newsheet").hidden, document.body.dataset.tab, /^Started alpha in ~\/Projects\/alpha/.test($("ns-done").textContent), history.state?.sb ?? null];
+      openStarted(lastList);
+      r.waiting = [/^Starting alpha in ~\//.test($("ns-done").textContent), selected, !!started];
+      setTab("chat"); openStarted(lastList); r.left = started;
     } finally { window.fetch = real; }
     // The real server: blocked folders are refused by spawnSession's guard, and never listed.
     const blocked = await fetch("/api/spawn", { method: "POST", headers: { "content-type": "application/json", "x-switchboard": "1" }, body: JSON.stringify({ cwd: "~/work/client-x", prompt: "p" }) });
@@ -1541,10 +1549,9 @@ const HELPERS = () => {
     const folders = (await (await fetch("/api/folders")).json()).folders.map((f) => f.label);
     r.serverList = [folders.includes("~/Projects/alpha"), folders.some((f) => /client|dispatcher/.test(f))];
     $("ns-done").textContent = ""; setTab("chat");
-    T.eq(r, { full: true, alpha: true, noBlocked: true, recentFirst: true, history: "new", filterFont: "16px", filtered: ["~/Projects/alpha"], form: true,
-      folder: "~/Projects/alpha", placeholder: "alpha", inputFonts: ["16px", "16px"], emptyPrompt: [1, ""],
-      refused: ["LIMIT: 5 Switchboard sessions are alive (max 5).", false],
-      sent: [[true, "", ""], [true, "", "look at ABC-12 with Mirza"], [true, "Sam's run", "look at ABC-12 with Mirza"]], after: [true, "list", true, null],
+    T.eq(r, { full: true, alpha: true, noBlocked: true, recentFirst: true, history: "new", filterFont: "16px", filtered: ["~/Projects/alpha"],
+      refused: ["LIMIT: 5 Switchboard sessions are alive (max 5).", false, false, 1],
+      sent: [[true, false, false], [true, false, false]], after: [true, "list", true, "", "session", null], waiting: [true, null, true], left: null,
       server: [400, true], serverList: [true, false] }, "new session");
     return "ok";
   });
@@ -1575,8 +1582,6 @@ const HELPERS = () => {
       $("ns-profiles").querySelector('[data-profile="personal"]').click();
       r.personal = [chips(), shown()];
       $("ns-folders").querySelectorAll(".nsf")[1].click();
-      r.folder = $("ns-folder").textContent;
-      $("ns-name").value = "Mods"; $("ns-start").click();
       for (let i = 0; i < 30 && !$("newsheet").hidden; i++) await T.sleep(50);
       r.sent = spawns.map((b) => [b.cwd, b.profile]);
       for (let i = 0; i < 20 && history.state?.sb === "new"; i++) await T.sleep(50);
@@ -1589,9 +1594,9 @@ const HELPERS = () => {
       for (let i = 0; i < 20 && history.state?.sb === "new"; i++) await T.sleep(50); // its history.back() lands before the next test
     } finally { window.fetch = real; }
     r.rowTag = [/>personal<\/em>/.test(profileTag("personal")), profileTag("claude"), profileTag(undefined)];
-    $("ns-done").textContent = ""; setTab("chat");
+    $("ns-done").textContent = ""; started = null; setTab("chat");
     T.eq(r, { chips: [true, ["All*", "claude (work)", "personal"]], all: 3, recentMarks: [true, false, false], tags: ["personal", "personal"],
-      personal: [["All", "claude (work)", "personal*"], ["~/Personal", "~/Personal/oblivion"]], folder: "~/Personal/oblivion (personal profile)",
+      personal: [["All", "claude (work)", "personal*"], ["~/Personal", "~/Personal/oblivion"]],
       sent: [["/h/Personal/oblivion", "personal"]], oneProfile: true, rowTag: [true, "", ""] }, "profile chips");
     return "ok";
   });
@@ -1611,26 +1616,21 @@ const HELPERS = () => {
       r.shown = !$("localbtn-list").hidden;
       $("localbtn-list").click();
       for (let i = 0; i < 40 && !/down/.test($("ns-local").textContent); i++) await T.sleep(50);
-      r.down = [$("ns-title").textContent, /down/.test($("ns-local").textContent), /On the PC: run Local Model\./.test($("ns-local").textContent), $("ns-local").querySelector("a")?.getAttribute("href"), $("ns-localon").checked];
+      r.down = [$("ns-title").textContent, /down/.test($("ns-local").textContent), /On the PC: run Local Model\./.test($("ns-local").textContent), $("ns-local").querySelector("a")?.getAttribute("href"), newLocal];
       for (let i = 0; i < 40 && !$("ns-folders").querySelector(".nsf"); i++) await T.sleep(100);
+      local = { configured: true, up: true, model: "gemma-x", chatUrl: "http://pc:1234" }; await loadLocal();
+      r.up = /gemma-x up/.test($("ns-local").textContent);
       $("ns-filter").value = "alph"; $("ns-filter").dispatchEvent(new Event("input"));
       $("ns-folders").querySelector(".nsf").click();
-      local = { configured: true, up: true, model: "gemma-x", chatUrl: "http://pc:1234" };
-      $("ns-localon").checked = false; $("ns-localon").dispatchEvent(new Event("change"));
-      r.off = [$("ns-local").hidden, $("ns-title").textContent];
-      $("ns-localon").checked = true; $("ns-localon").dispatchEvent(new Event("change"));
-      for (let i = 0; i < 40 && !/gemma-x/.test($("ns-local").textContent); i++) await T.sleep(50);
-      r.up = /gemma-x up/.test($("ns-local").textContent);
-      $("ns-prompt").value = "disk space"; $("ns-start").click();
       for (let i = 0; i < 30 && !$("newsheet").hidden; i++) await T.sleep(50);
-      r.sent = spawns.map((b) => [b.local, b.prompt]);
-      r.done = /^Started 🦙 alpha/.test($("ns-done").textContent);
+      r.sent = spawns.map((b) => b.local);
+      r.done = /^Starting 🦙 alpha/.test($("ns-done").textContent);
       r.mark = [isLocal({ model: "gemma-4-26b-a4b-it" }), isLocal({ model: "claude-opus-5-5" }), isLocal({ model: "<synthetic>" }), isLocal({})];
     } finally { window.fetch = real; await loadLocal(); }
     r.hiddenAgain = $("localbtn-list").hidden;
-    $("ns-done").textContent = ""; setTab("chat");
-    T.eq(r, { hiddenByDefault: true, shown: true, down: ["New local session", true, true, "http://pc:1234", true], off: [true, "New session"], up: true,
-      sent: [[true, "disk space"]], done: true, mark: [true, false, false, false], hiddenAgain: true }, "local");
+    $("ns-done").textContent = ""; started = null; setTab("chat");
+    T.eq(r, { hiddenByDefault: true, shown: true, down: ["New local session", true, true, "http://pc:1234", true], up: true,
+      sent: [true], done: true, mark: [true, false, false, false], hiddenAgain: true }, "local");
     return "ok";
   });
 

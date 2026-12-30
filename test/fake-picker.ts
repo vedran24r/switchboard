@@ -19,6 +19,8 @@ export interface FakeState {
   startTab?: number;
   /** Pane height: only the last `height` lines show, as when a tall picker's top scrolls off a short pane (2026-11-12). */
   height?: number;
+  /** Draw the redrawn picker (2.1.347+, studied 2026-12-30) instead: same keys, no review step for one multiSelect question. */
+  redrawn?: boolean;
 }
 
 export function newPicker(questions: FakeQuestion[], extra: Partial<FakeState> = {}): FakeState {
@@ -44,7 +46,7 @@ const answerText = (q: FakeQuestion, a: Answer) => [...[...a.picks].sort((x, y) 
 
 function advance(st: FakeState) {
   st.cursor = 1;
-  if (st.questions.length === 1 && !st.questions[0].multiSelect) { st.closed = "submitted"; return; }
+  if (st.questions.length === 1 && (st.redrawn || !st.questions[0].multiSelect)) { st.closed = "submitted"; return; }
   if (st.tab + 1 >= st.questions.length) st.review = true; else st.tab++;
 }
 
@@ -83,6 +85,7 @@ export function press(st: FakeState, args: string[]) {
 }
 
 export function render(st: FakeState): string {
+  if (st.redrawn) return drawRedrawn(st);
   const all = draw(st);
   return st.height ? all.split("\n").slice(-st.height - 1).join("\n") : all;
 }
@@ -118,6 +121,33 @@ function draw(st: FakeState): string {
   else out.push(`${cur(n + 1)}${n + 1}. ${a.other || "Type something."}`);
   out.push(RULE, `  ${n + 2}. Chat about this`, "", `Enter to select · ${one ? "↑/↓ to navigate" : "Tab/Arrow keys to navigate"} · Esc to cancel`);
   return out.join("\n") + "\n";
+}
+
+/** The redrawn picker, as `capture-pane -p` showed 2.1.358 on 2026-12-30. */
+function drawRedrawn(st: FakeState): string {
+  if (st.closed) return draw(st);
+  const qs = st.questions, done = (i: number) => answered(qs[i], st.answers[i]);
+  const cur = (row: number) => (st.cursor === row ? "  ❯ " : "    ");
+  const out = ["⏺ Let me ask a couple of things first.", "", RULE,
+    qs.length === 1 ? `  Ask · ${qs[0].header}` : `  Ask  ${qs.map((q, i) => q.header + (done(i) ? " ✔" : "")).join("   ")}   Submit`, ""];
+  let foot = "↑/↓ to navigate · enter to select · esc to cancel";
+  if (st.review) {
+    const w = Math.max(...qs.map((q) => q.header!.length)) + 3;
+    for (const [i, q] of qs.entries()) wrap(done(i) ? answerText(q, st.answers[i]) : "Not answered", W - w - 4)
+      .forEach((l, k) => out.push("  " + (k ? "" : `${q.header}:`).padEnd(w) + l));
+    out.push("", `${cur(1)}1. Submit answers`, `${cur(2)}2. Cancel`);
+  } else {
+    const q = qs[st.tab], a = st.answers[st.tab], n = q.options.length, box = (on: boolean) => (q.multiSelect ? `[${on ? "✔" : " "}] ` : "");
+    if (q.question.length <= W - 4) out.push(`  ${q.question}`); else out.push(...wrap(q.question, W - 6).map((l) => `  │ ${l}`));
+    for (const [j, o] of q.options.entries()) out.push(`${cur(j + 1)}${j + 1}. ${box(a.picks.includes(j))}${o.label}`, ...(o.description ? [`${q.multiSelect ? " ".repeat(11) : " ".repeat(7)}${o.description}`] : []));
+    out.push(`${cur(n + 1)}${n + 1}. ${box(!!a.other)}${a.other || "Type something else"}`);
+    if (q.multiSelect) out.push(`${cur(n + 2)}   ${qs.length === 1 ? "Submit" : "Next"}`);
+    if (st.cursor === n + 1) foot = `${q.multiSelect ? "↑/↓ to navigate · enter to confirm" : "enter to submit"} · ctrl+g to edit in Vim · esc to cancel`;
+    else if (q.multiSelect) foot = `↑/↓ to navigate · ${st.cursor === n + 2 ? "enter to confirm" : "space to toggle"} · esc to cancel`;
+  }
+  // Too tall: the top goes, and "↑ N more lines" takes the line above the footer.
+  if (st.height && out.length + 2 > st.height) { const hidden = out.length + 2 - st.height; return [...out.slice(hidden), ` ↑ ${hidden} more lines`, `  ${foot}`].join("\n") + "\n"; }
+  return [...out, "", `  ${foot}`].join("\n") + "\n";
 }
 
 /** As a fake `tmux`: `[-L sock] capture-pane … | send-keys -t T keys…`. Anything else fails, like a missing session. */

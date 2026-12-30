@@ -249,8 +249,61 @@ export interface PickerScreen {
 const TAB_BAR = /^\s*(?:←\s+)?[☐☒]\s\S/;
 const ROW = /^(❯ | {2})(\d+)\.\s(?:\[([ ✔])\]\s)?(.*)$/;
 const unbox = (l: string) => l.replace(/^\s*│\s?/, "").trim();
+
+/**
+ * The redrawn picker (seen in 2.1.347, studied in 2.1.358, 2026-12-30): under a rule, "  Ask · Header" for one question or
+ * "  Ask  Color ✔   Sizes   Submit" (✔ = answered; wraps in a narrow pane), everything two columns further in, no blank line
+ * between question and options, "N. Type something else", a lowercase footer that changes with the row. The review step
+ * lists "Header:  answer" (wrapped under the answer, or "Not answered") over "1. Submit answers" / "2. Cancel". Taller than
+ * the pane: the top is gone and " ↑ N more lines" sits above the footer, over the last row.
+ */
+const ASK_HEADER = /^ {2}Ask(?: · | {2})\S/;
+const ASK_ROW = /^( {2}❯ | {4})(\d+)\.\s(?:\[([ ✔])\]\s)?(.*)$/;
+const ASK_NEXT = /^( {2}❯ | {4}) {3}(Next|Submit)$/;
+function parseAskPicker(lines: string[]): PickerScreen | undefined {
+  // The footer (it may wrap) is the last thing on screen.
+  const foot = lines.filter((l) => l.trim()).slice(-4).join(" ").replace(/\s+/g, " ");
+  if (!/(?:enter to (?:select|submit|confirm)|space to toggle)\b.*\besc to cancel\b/.test(foot)) return;
+  const at = lines.findLastIndex((l, i) => i > 0 && ASK_HEADER.test(l) && /^[─━]{8,}/.test(lines[i - 1]));
+  let rest = lines, tabs: PickerScreen["tabs"] = [];
+  if (at >= 0) {
+    let end = at + 1;
+    while (end < lines.length && lines[end].trim()) end++;
+    const head = lines.slice(at, end).join("   ").replace(/^ {2}Ask/, "");
+    const parts = head.startsWith(" · ") ? [head.slice(3)] : head.trim().split(/\s{2,}/).slice(0, -1); // the last tab is Submit
+    tabs = parts.map((t) => ({ label: t.replace(/\s*✔$/, "").trim(), done: /✔$/.test(t.trim()) }));
+    rest = lines.slice(end);
+  }
+  const rows: PickerRow[] = [];
+  for (const l of rest) {
+    const m = l.match(ASK_ROW), next = l.match(ASK_NEXT);
+    if (m) rows.push({ n: Number(m[2]), label: m[4].trim(), checked: m[3] === undefined ? undefined : m[3] === "✔", cursor: m[1] === "  ❯ " });
+    else if (next) rows.push({ label: next[2], cursor: next[1] === "  ❯ " });
+  }
+  const first = rest.findIndex((l) => ASK_ROW.test(l)), above = first < 0 ? [] : rest.slice(0, first);
+  const review = rows[0]?.n === 1 && rows[0].label === "Submit answers" && (rows.length === 1 || (rows.length === 2 && rows[1].label === "Cancel"));
+  // Without the header, only what no permission dialog has: the free-text row, a Next/Submit row, the review step, or
+  // the free-text row being typed in with the top scrolled away.
+  if (at < 0 && !review && !rows.some((r) => r.label === "Type something else" || r.n === undefined) &&
+    !(/ctrl\+g to edit/.test(foot) && rest.some((l) => /^ ↑ \d+ more lines?$/.test(l)))) return;
+  const cut = at < 0 ? { cut: true } : {};
+  if (!review) return { tabs, title: above.map(unbox).filter(Boolean).join(" "), review, rows, answers: [], incomplete: false, ...cut };
+  const answers: string[] = [];
+  for (const l of above) {
+    const m = l.match(/^ {2}(\S.*?):\s{2,}(\S.*)$/);
+    if (m) answers.push(m[2].trim());
+    else if (l.trim() && answers.length) answers[answers.length - 1] += " " + l.trim(); // a wrapped answer
+  }
+  return { tabs, title: "Review your answers", review, rows, answers, incomplete: answers.includes("Not answered"), ...cut };
+}
+
 export function parsePicker(screen: string): PickerScreen | undefined {
   const lines = screen.split("\n").map((l) => l.replace(/\s+$/, ""));
+  return parseAskPicker(lines) ?? parseOldPicker(lines);
+}
+
+/** The picker as 2.1.300 drew it (the comment above PickerRow); sessions started before an update still do. */
+function parseOldPicker(lines: string[]): PickerScreen | undefined {
   let at = -1;
   for (let i = lines.length - 1; i >= 0 && at < 0; i--) if (TAB_BAR.test(lines[i])) at = i;
   let tabs: PickerScreen["tabs"] = [], title = "", rest: string[], cut = false;

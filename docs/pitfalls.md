@@ -81,6 +81,12 @@ read the matching bullet here before touching that area. Add new ones here, and 
 - `settlePending`: a session's chat is only its last 80 lines, so a busy session can push your message out of the window.
   When even the oldest returned line is newer than its `typedAt`, it counts as taken (2026-11-04, a mid-turn message stayed
   "Not picked up yet" for hours).
+- Claude Code redrew the picker (seen in 2.1.347, studied in 2.1.358, 2026-12-30): `  Ask · Header` / `  Ask  A ✔   B   Submit`
+  under a rule, rows two columns further in, no blank line above row 1, `Type something else`, lowercase footer, review as
+  `Header:  answer`. Every answer got "Couldn't answer automatically". Same keys, but one multiSelect question alone has no
+  review step (its `Submit` row sends it: a second Enter would go into the session). `parseAskPicker` reads the new one,
+  `parseOldPicker` the old one (sessions keep the version they started with). `newPicker(qs, { redrawn: true })` fakes it.
+  When it breaks again: open a picker in a throwaway `claude --model haiku` on a private `tmux -L` and capture every step.
 - `drivePicker` only moves down, verifies the whole question (title, every label, boxes, the one highlighted row, other tabs'
   ☐/☒) after every key, and stops on the first surprise (409 "Couldn't answer automatically…", `detail` says which step).
   Tests: `test/fake-picker.ts` is a scripted picker drawn like the real captures; run as a script it's a fake `tmux`
@@ -128,6 +134,9 @@ read the matching bullet here before touching that area. Add new ones here, and 
 - Counting fetches around `dispatchEvent("visibilitychange")`: the listener runs synchronously, so read the count first.
 - Duplicate registry entries (same sessionId under two pids/cwds, e.g. ticket worktrees) are deduped in `listSessions`, newest
   `updatedAt` wins. A `Write` to `…/handoffs/*.md` or `…/_handoffs/*.md` since the last prompt sets `handoffNote` and clears `needsHandoff`.
+- ＋ New has no name/prompt form (Vedran, 2026-12-30: "have it immediately open"): a click on a folder spawns, `openStarted`
+  selects the session once it's in the list, found by the spawn's `tmux` name. It gives up if you opened another session or
+  left the list, and waits while the phone's `history.back()` from the sheet is landing (its popstate would close it again).
 - ＋ New (`src/actions.ts`): `listFolders` filters with config's `isBlocked`, `startFromPage` only fills in a default name and
   calls `spawnSession`, so every guard stays in one place. Browser tests stub `/api/spawn` for the success path: the test
   server's backend is "bg", which would start a real `claude --bg`. The real route is only hit with a blocked folder.

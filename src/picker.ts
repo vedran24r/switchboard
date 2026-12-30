@@ -12,6 +12,8 @@ import { OWN_TMUX } from "./tmux.ts";
  * submits). The last row "N. Type something." takes typed text right there (no Enter first). MultiSelect: Space toggles a
  * box, typing on the Type something row ticks it, and a "Next"/"Submit" row below goes on. The review step lists
  * "→ answer" per question; Enter on "1. Submit answers" sends them. Esc cancels the whole picker, so it's never pressed.
+ * The redrawn picker (2.1.347+, see parseAskPicker) takes the same keys, except that a single multiSelect question has no
+ * review step: Enter on its "Submit" row sends it.
  *
  * Every key is followed by a `capture-pane -p` check that the picker shows exactly what it should (the question, every
  * option, the boxes, the highlighted row). On any surprise it stops right there and leaves the picker as it is.
@@ -79,13 +81,13 @@ function looksRight(p: PickerScreen | undefined, qs: Question[], w: Want): boole
   for (let j = 0; j <= n; j++) {
     const row = p.rows.find((r) => r.n === j + 1);
     if (!row) return false;
-    const label = j < n ? same(row.label, q.options[j].label) : w.typed ? same(row.label, w.typed) : /^Type something\.?$/.test(row.label);
+    const label = j < n ? same(row.label, q.options[j].label) : w.typed ? same(row.label, w.typed) : /^Type something(?: else)?\.?$/.test(row.label);
     if (!label || (q.multiSelect ? row.checked !== w.checked[j] : row.checked !== undefined)) return false;
   }
   const at = p.rows.filter((r) => r.cursor);
   if (at.length !== 1) return false;
   if (w.cursor <= n + 1) return at[0].n === w.cursor;
-  return at[0].n === undefined && at[0].label === (w.qi === qs.length - 1 ? "Submit" : "Next");
+  return at[0].n === undefined && (at[0].label === "Next" || (at[0].label === "Submit" && w.qi === qs.length - 1)); // the redrawn one says Next on the last question too
 }
 
 export async function drivePicker(io: PickerIO, qs: Question[], answers: PickerAnswer[], { timeoutMs = 3000, pollMs = 50 } = {}): Promise<string[]> {
@@ -132,10 +134,11 @@ export async function drivePicker(io: PickerIO, qs: Question[], answers: PickerA
   if (qs.length > 1 || qs[0].multiSelect) {
     // A review step taller than the pane shows only its last answers (the top, with any "not answered" warning, is off
     // screen); they must be the end of ours. Every answer was already checked on its own question.
-    await until("the review step with your answers", (p) => !!p?.review && !p.incomplete &&
+    let sent = false; // the redrawn picker sends a single multiSelect question right away, without a review step
+    await until("the review step with your answers", (p) => (sent = !p && qs.length === 1) || !!p?.review && !p.incomplete &&
       (p.cut ? p.answers.length > 0 && p.answers.length <= qs.length : p.answers.length === qs.length) &&
       p.answers.every((x, i) => same(x, texts[qs.length - p.answers.length + i])) && p.rows.filter((r) => r.cursor).length === 1 && !!p.rows.find((r) => r.cursor && r.n === 1 && r.label === "Submit answers"));
-    io.press(["Enter"]);
+    if (!sent) io.press(["Enter"]);
   }
   try { await until("the picker to close", (p) => !p); }
   catch { throw refuse("Sent the answers, but couldn't see the picker close: check the Terminal tab", 409, { picker: true }); }

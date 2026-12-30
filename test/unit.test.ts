@@ -1194,6 +1194,88 @@ test("picker screens: tabs, question, rows, boxes, highlighted row, the review s
   assert.equal(parsePicker(" Do you want to proceed?\n ❯ 1. Yes\n   2. No\n   3. Type something.\n\n Esc to cancel\n"), undefined, "a permission dialog still isn't one");
 });
 
+// Real captures of the redrawn picker (2.1.347 and 2.1.358, 2026-12-30), text swapped.
+const ASK_ONE = `⏺ One decision is yours:
+
+${RULE}
+  Ask · Rollout
+
+  │ The fix for ABC-12 is built and tested, but not pushed. Every install stays open until the maintainer
+  │ merges and releases. How should I open it?
+  ❯ 1. PR, short text (Recommended)
+       Open the PR now with a neutral description.
+    2. PR with the full write-up
+       Most transparent, 1. but it spells everything out.
+    3. Contact Mirza first
+       Don't push yet.
+    4. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel
+${RULE.slice(8)} ABC-12 ─`;
+const ASK_MULTI = `${RULE}
+  Ask  Colour ✔   Sizes ✔   Extras   Submit
+
+  Which sizes?
+    1. [✔] Small
+           s
+    2. [ ] Medium
+           m
+    3. [✔] Extra 3 big
+  ❯    Next
+
+  ↑/↓ to navigate · enter to confirm · esc to cancel`;
+const ASK_REVIEW = `${"─".repeat(48)}
+  Ask  Storage type ✔   Rollout plan ✔
+   Notify team ✔   Clean up old ✔   Submit
+
+  Storage type:  Yes
+  Rollout plan:  Yes
+  Notify team:   Yes
+  Clean up old:  a rather long answer of my
+                 own that needs several lines
+                 in this very narrow pane
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  enter to select · esc to cancel`;
+const ASK_CUT = `  │ storage of all the session records in the
+  │ new version of the tool?
+    1. Keep everything in one single file on
+       the disk (Recommended)
+       Simple to back up and to read by hand
+    2. Use a small embedded database with an
+       index
+  ❯ 3. my own fairly long answer that will
+       not fit on one line of this pane at
+       all
+ ↑ 4 more lines
+  enter to submit · ctrl+g to edit in Vim ·
+  esc to cancel`;
+
+test("picker screens, redrawn (2.1.347+): header, tabs that wrap, rows, boxes, review with wrapped answers, top cut off (real captures)", async () => {
+  const { parsePicker } = await import("../src/asks.ts");
+  const one = parsePicker(ASK_ONE)!;
+  assert.deepEqual([one.tabs, one.title, one.review, one.cut], [[{ label: "Rollout", done: false }],
+    "The fix for ABC-12 is built and tested, but not pushed. Every install stays open until the maintainer merges and releases. How should I open it?", false, undefined]);
+  assert.deepEqual(one.rows.map((r) => [r.n, r.label, r.cursor]), [[1, "PR, short text (Recommended)", true], [2, "PR with the full write-up", false], [3, "Contact Mirza first", false], [4, "Type something else", false]]);
+  assert.equal(askFromScreen(ASK_ONE)?.picker, true, "on screen: waiting on you");
+  const multi = parsePicker(ASK_MULTI)!;
+  assert.deepEqual(multi.tabs, [{ label: "Colour", done: true }, { label: "Sizes", done: true }, { label: "Extras", done: false }]);
+  assert.deepEqual(multi.rows.map((r) => [r.n, r.label, r.checked, r.cursor]), [[1, "Small", true, false], [2, "Medium", false, false], [3, "Extra 3 big", true, false], [undefined, "Next", undefined, true]]);
+  const review = parsePicker(ASK_REVIEW)!;
+  assert.deepEqual([review.review, review.incomplete, review.tabs.map((t) => t.label), review.answers], [true, false, ["Storage type", "Rollout plan", "Notify team", "Clean up old"],
+    ["Yes", "Yes", "Yes", "a rather long answer of my own that needs several lines in this very narrow pane"]]);
+  assert.equal(parsePicker(ASK_REVIEW.replace("Notify team:   Yes", "Notify team:   Not answered"))!.incomplete, true);
+  const cut = parsePicker(ASK_CUT)!;
+  assert.deepEqual([cut.cut, cut.title, cut.rows.map((r) => [r.n, r.cursor])], [true, "storage of all the session records in the new version of the tool?", [[1, false], [2, false], [3, true]]]);
+  const cutReview = parsePicker(ASK_REVIEW.split("\n").slice(6).join("\n").replace("    2. Cancel\n", " ↑ 6 more lines"))!;
+  assert.deepEqual([cutReview.cut, cutReview.review, cutReview.answers.length], [true, true, 2]);
+  assert.equal(parsePicker("  Do you want to proceed?\n  ❯ 1. Yes\n    2. No\n\n  enter to select · esc to cancel"), undefined, "a permission dialog isn't a picker");
+  assert.equal(parsePicker("  Do you want to proceed?\n  ❯ 1. Yes\n    2. No\n\n  enter to select · ctrl+g to edit in Vim · esc to cancel"), undefined, "nor one with an editor hint");
+  assert.equal(parsePicker(ASK_ONE + "\n⏺ Answered Claude's questions:\n  ⎿  · Which? → Yes\n\n❯ \n\n\n  Opus\n  auto mode on"), undefined, "scrolled up and answered: not open any more");
+});
+
 test("picker answers: checked against the questions before any key (one per question, real options, text cleaned)", async () => {
   const { checkAnswers } = await import("../src/picker.ts");
   const qs = [{ question: "A?", header: "A", options: [{ label: "x" }, { label: "y" }] }, { question: "B?", multiSelect: true, options: [{ label: "p" }, { label: "q" }] }];
@@ -1273,6 +1355,30 @@ test("picker driving: every flow presses the right keys and checks the screen af
   const pre = newPicker([extras]); press(pre, ["Space"]); pre.keys = [];
   const preTicked = await drivePicker({ screen: () => render(pre), press: (a) => press(pre, a) }, [extras], [{ picks: [1] }], { timeoutMs: 100, pollMs: 10 }).catch((e) => e);
   assert.deepEqual([preTicked.message, pre.keys], ["Couldn't answer automatically, use the Terminal tab", []], "a box already ticked in the terminal: nothing pressed");
+});
+
+test("picker driving, redrawn (2.1.347+): same keys, one multiSelect question has no review step, tall panes, mismatches still stop", async () => {
+  const { drivePicker } = await import("../src/picker.ts");
+  const { newPicker, press, render } = await import("./fake-picker.ts");
+  const run = async (qs: any[], answers: any[], extra = {}) => {
+    const st = newPicker(qs, { redrawn: true, ...extra });
+    const error = await drivePicker({ screen: () => render(st), press: (a) => press(st, a) }, qs, answers, { timeoutMs: 200, pollMs: 10 }).then(() => undefined, (e) => e.message);
+    return [error, st.keys, st.closed];
+  };
+  const MISMATCH = "Couldn't answer automatically, use the Terminal tab";
+  const colour = { question: "Which colour should Sam use?", header: "Colour", options: [{ label: "Red", description: "Warm, bold red" }, { label: "Green" }, { label: "Blue" }] };
+  const extras = { question: "Which extras does Mirza want?", header: "Extras", multiSelect: true, options: [{ label: "Cheese" }, { label: "Olives" }, { label: "Basil" }] };
+  const long = { ...colour, header: "Plan", question: "Where should the daily job for ABC-12 run, given that Sam and Mirza both own parts of it? ".repeat(3) + "Go?" };
+  assert.deepEqual(await run([long], [{ picks: [1] }]), [undefined, ["Down", "Enter"], "submitted"], "a long question in a quote box");
+  assert.deepEqual(await run([colour], [{ picks: [], other: "Teal, -dark" }]), [undefined, ["Down", "Down", "Down", "-l -- Teal, -dark", "Enter"], "submitted"]);
+  assert.deepEqual(await run([extras], [{ picks: [1] }]), [undefined, ["Down", "Space", "Down", "Down", "Down", "Enter"], "submitted"], "sent by its Submit row: no second Enter into the session");
+  assert.deepEqual(await run([colour, long, extras], [{ picks: [1] }, { picks: [0] }, { picks: [2, 0], other: "Mushrooms, " + "and more of them ".repeat(8).trim() }]),
+    [undefined, ["Down", "Enter", "Enter", "Space", "Down", "Down", "Space", "Down", "-l -- Mushrooms, " + "and more of them ".repeat(8).trim(), "Down", "Enter", "Enter"], "submitted"], "Next on the last question, then review");
+  assert.deepEqual(await run([long], [{ picks: [1] }], { height: 9 }), [undefined, ["Down", "Enter"], "submitted"], "top off screen");
+  assert.deepEqual(await run([long], [{ picks: [], other: "Ask the team" }], { height: 9 }), [undefined, ["Down", "Down", "Down", "-l -- Ask the team", "Enter"], "submitted"], "typing with the top off screen");
+  assert.deepEqual(await run([long], [{ picks: [1] }], { height: 5 }), [MISMATCH, [], ""], "rows off screen: nothing pressed");
+  assert.deepEqual(await run([colour, extras], [{ picks: [0] }, { picks: [0] }], { startTab: 1 }), [MISMATCH, [], ""], "someone already moved on");
+  assert.deepEqual(await run([colour, extras], [{ picks: [2] }, { picks: [0] }], { drop: 1 }), [MISMATCH, ["Down", "Down"], ""], "a key that didn't land");
 });
 
 test("answerPicker: keys go to the session's own tmux pane, checked by capture-pane each step; guards refuse before tmux", async () => {

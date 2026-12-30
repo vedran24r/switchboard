@@ -32,9 +32,10 @@ Sessions started from the map or the phone (`sb spawn`, or **＋ New**) go to th
 
 ### Starting a session from the page or phone (＋ New)
 **＋ New** at the top of the session list (the Sessions tab on a phone):
-1. Pick a folder. Recent ones come first (where sessions run now, and ones Switchboard started), then every folder in
-   `~/Projects`, `~/WebstormProjects` and `~/GameProjects`. Folders in `blocked` are never listed.
-2. Give it a name (optional: the folder's name otherwise) and the first prompt, then **Start session**.
+Pick a folder and the session starts there right away, idle and named after the folder; it opens on the page as soon as
+it runs, so you type the first message there (Rename is in the open session). Recent ones come first (where sessions run now, and ones
+Switchboard started), then every folder in `~/Projects`, `~/WebstormProjects` and `~/GameProjects`. Folders in `blocked`
+are never listed.
 
 It goes through the same guards as `sb spawn` (blocked folders, `maxLiveSpawned`, unique names); a refusal is shown as
 it is. By hand: `sb spawn --cwd ~/Projects/x --name "x" "first task"`.
@@ -48,7 +49,7 @@ If `localModel` is set in `~/.switchboard/config.json`, a **🦙 Local** button 
 - `url` is the llama.cpp server. Switchboard asks `<url>/v1/models` whether it's up and which model it serves.
   It never starts or stops the model.
 - The button opens ＋ New in local mode. The top of the sheet shows the model and whether it's up, plus
-  **Open chat page ↗** (the server's own chat page). The tick box under the prompt switches local mode on and off.
+  **Open chat page ↗** (the server's own chat page).
 - Local sessions always start in Switchboard's own tmux (even with `backend: "bg"`).
   You can type into them from the page and the phone.
 - A session whose model isn't Claude gets a 🦙 in the list.

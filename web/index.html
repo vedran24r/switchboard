@@ -489,7 +489,7 @@
   #atlist { display: none; grid-column: 1 / -1; flex-wrap: wrap; gap: 6px; font-size: 12px; color: var(--muted); align-items: center; }
   #atlist.on { display: flex; }
   #atlist .chip { cursor: pointer; }
-  /* "＋ New": a folder list, then an optional name and the first prompt. A centred box on desktop, full screen on a phone. */
+  /* "＋ New": a folder list; a click starts the session there. A centred box on desktop, full screen on a phone. */
   .newbtn { border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--panel)); color: var(--ink); border-radius: 8px; padding: 4px 11px; font-size: 12.5px; font-weight: 600; }
   /* Started but sitting at Claude's first-run trust prompt (not in the registry yet, so not in the list). */
   .trustwaits:empty { display: none; }
@@ -509,8 +509,6 @@
   .nslocal b { color: var(--ink); }
   .nslocal .up { color: #2fbf71; font-weight: 600; } .nslocal .down { color: #e5484d; font-weight: 600; }
   .nslocal a { color: var(--accent); font-weight: 600; white-space: nowrap; }
-  .nscheck { display: flex; gap: 8px; align-items: center; font-size: 13px; }
-  .nscheck[hidden] { display: none; }
   .srow-s .lm { margin-right: 4px; }
   /* A session on another Claude profile (personal, game: its own login): a small tag after the name. */
   .pf { font-size: 10.5px; font-weight: 600; font-style: normal; border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; margin-left: 5px; color: var(--muted); }
@@ -521,7 +519,7 @@
   .nsdone { margin: 0 16px 8px; font-size: 12.5px; color: #2fbf71; }
   .nsdone:empty { display: none; }
   #newsheet { position: fixed; inset: 0; z-index: 40; background: rgba(0,0,0,.45); display: grid; place-items: center; }
-  #newsheet[hidden], #ns-form[hidden], #ns-pick[hidden] { display: none; }
+  #newsheet[hidden] { display: none; }
   .nsbox { background: var(--panel); width: min(480px, calc(100% - 32px)); height: min(640px, calc(100% - 48px)); border-radius: 12px; padding: 14px;
     display: flex; flex-direction: column; gap: 10px; box-shadow: 0 8px 30px rgba(0,0,0,.3); min-height: 0; }
   .nshead { display: flex; align-items: center; gap: 10px; }
@@ -532,22 +530,16 @@
   .nsf { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 8px; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line);
     background: none; color: var(--ink); padding: 9px 4px; font-size: 14px; }
   .nsf:active, .nsf:hover { background: var(--soft); }
+  .nsfolders.busy .nsf { opacity: .5; pointer-events: none; } .nsfolders.busy .nsf.starting { opacity: 1; }
   .nsf span { grid-column: 1; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .nsf > i { grid-row: 1; grid-column: 2; font-style: normal; font-size: 11px; color: var(--accent); }
-  #ns-form { display: flex; flex-direction: column; gap: 10px; overflow-y: auto; min-height: 0; }
-  #ns-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
-  .nsfolder { display: flex; align-items: center; gap: 8px; font-weight: 600; overflow-wrap: anywhere; }
-  .nsfolder button { margin-left: auto; flex: none; border: 1px solid var(--line); background: var(--bg); color: var(--ink); border-radius: 6px; padding: 3px 10px; font-size: 12px; }
-  #newsheet input, #newsheet textarea { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); width: 100%; outline: none; }
-  #newsheet input:focus, #newsheet textarea:focus { border-color: var(--accent); }
-  #newsheet textarea { resize: vertical; min-height: 90px; }
+  #newsheet input { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); width: 100%; outline: none; }
+  #newsheet input:focus { border-color: var(--accent); }
   .nserror { color: var(--handoff); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .nserror:empty { display: none; }
-  #ns-start { border: 0; border-radius: 8px; padding: 10px; background: var(--accent); color: #fff; font-weight: 600; font-size: 14px; }
-  #ns-start:disabled { opacity: .6; }
   body.phone .nsbox { width: 100%; height: 100%; border-radius: 0; box-shadow: none; padding: max(12px, env(safe-area-inset-top)) 14px max(10px, env(safe-area-inset-bottom)); }
   body.phone.vv #newsheet { bottom: auto; height: var(--vvh, 100dvh); }
-  body.phone #newsheet input, body.phone #newsheet textarea { font-size: 16px; } /* under 16px iOS zooms in on focus */
+  body.phone #newsheet input { font-size: 16px; } /* under 16px iOS zooms in on focus */
   body.phone .nsclose { order: 0; margin-left: 0; } body.phone .nsclose::before { content: "‹ "; }
 </style>
 </head>
@@ -589,16 +581,9 @@
     <div id="ns-pick">
       <div class="nsprofiles" id="ns-profiles" role="group" aria-label="Profile" hidden></div>
       <input id="ns-filter" type="search" placeholder="Filter folders…" autocomplete="off" aria-label="Filter folders">
+      <div class="nserror" id="ns-error" role="alert"></div>
       <div class="nsfolders" id="ns-folders"><div class="hint">Loading…</div></div>
     </div>
-    <form id="ns-form" hidden>
-      <div class="nsfolder"><span id="ns-folder"></span><button type="button" id="ns-change">Change</button></div>
-      <label>Name (optional)<input id="ns-name" maxlength="60" autocomplete="off"></label>
-      <label>First prompt (optional)<textarea id="ns-prompt" rows="4" placeholder="What should it do first? Leave empty to start it idle."></textarea></label>
-      <label class="nscheck" id="ns-localrow" hidden><input type="checkbox" id="ns-localon"> 🦙 Run on the local model (free, slower, smaller context)</label>
-      <div class="nserror" id="ns-error" role="alert"></div>
-      <button type="submit" id="ns-start">Start session</button>
-    </form>
   </div>
 </div>
 <section id="more" aria-label="Settings"><h1>Settings</h1><div class="remote" id="remoteinfo"></div></section>
@@ -720,6 +705,7 @@ function updateSessions(list) {
   if (moved && seen.has(moved)) select(moved);
   renderList(list);
   if (selected) renderPopupInfo();
+  openStarted(list);
 }
 
 const byName = (name) => [...nodes.values()].find((n) => n.s.name.toLowerCase() === name.toLowerCase());
@@ -2421,7 +2407,7 @@ async function pollTerm() {
 function dialogOnScreen(raw) {
   const plain = String(raw ?? "").replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b\[[0-9;:?<=>]*[ -\/]*[@-~]/g, "");
   const tail = plain.split("\n").slice(-30).join("\n");
-  return /Enter to select|Esc to cancel|Review your answers|Do you want to/.test(tail) || /^\s*❯\s*\d+\.\s/m.test(tail);
+  return /Enter to select|Esc to cancel|Review your answers|Do you want to/i.test(tail) || /^\s*❯\s*\d+\.\s/m.test(tail);
 }
 document.addEventListener("visibilitychange", () => { if (document.hidden) stopTerm(); else if (popup.id && popup.view === "term") pollTerm(); });
 document.addEventListener("click", (e) => { const b = e.target.closest?.("#p-view [data-view]"); if (b) setView(b.dataset.view); });
@@ -2607,7 +2593,7 @@ async function poll() {
     try { step(); } catch (e) { console.error(e); }
   }
   firstLoad = false;
-  setTimeout(poll, document.hidden ? 5000 : 1500);
+  setTimeout(poll, document.hidden ? 5000 : started ? 500 : 1500); // a session that's starting opens the moment it's up
 }
 /* Sessions Switchboard started or took over that wait at a startup prompt ("trust this folder", "Adding a new directory",
    "Allow external CLAUDE.md file imports?", "Settings Warning", or another dialog): not registered yet, so a grey row; those get a button, others say where to answer. */
@@ -2701,19 +2687,20 @@ function renderList(list) {
 }
 $("rows").addEventListener("click", (e) => { const b = e.target.closest(".srow-s"); if (b) select(b.dataset.id); });
 
-/* "＋ New": pick a folder (recent ones first, from GET /api/folders: blocked folders are never listed), an optional
-   name and the first prompt. POST /api/spawn goes through spawnSession, so its guards (blocked folders, the live
-   session limit) decide, and their text is shown as it is. On success it's back to the Sessions list. */
-let newFolders = [], newCwd = "", localInfo = null, newProfile = "";
+/* "＋ New": pick a folder (recent ones first, from GET /api/folders: blocked folders are never listed) and it starts right
+   there, idle and named after the folder; it opens as soon as it's running (openStarted). POST /api/spawn goes through
+   spawnSession, so its guards (blocked folders, the live session limit) decide, and their text is shown as it is. */
+let newFolders = [], localInfo = null, newProfile = "", newLocal = false, starting = false;
+let started = null; // { tmux, name, at }: just started here, to open once it's in the list
 /* 🦙 Local: GET /api/local says whether localModel is set (else the button stays hidden), whether it's up, and its chat page. */
 async function loadLocal() {
   try { const res = await request("/api/local", { cache: "no-store" }, 8000); localInfo = res.ok ? await res.json() : null; } catch { localInfo = null; }
-  $("localbtn-list").hidden = !localInfo?.configured; $("ns-localrow").hidden = !localInfo?.configured;
+  $("localbtn-list").hidden = !localInfo?.configured;
   renderLocal();
   return localInfo;
 }
 function renderLocal() {
-  const box = $("ns-local"), on = $("ns-localon").checked;
+  const box = $("ns-local"), on = newLocal;
   $("ns-title").textContent = on ? "New local session" : "New session";
   box.hidden = !on;
   if (!on) return;
@@ -2728,9 +2715,9 @@ async function openNew({ local = false } = {}) {
   if (selected) select(null);
   $("newsheet").hidden = false;
   if (phone && history.state?.sb !== "new") history.pushState({ sb: "new" }, "");
-  $("ns-localon").checked = local; localInfo = local ? null : localInfo; renderLocal(); if (local) loadLocal();
-  $("ns-filter").value = ""; $("ns-name").value = ""; $("ns-prompt").value = ""; $("ns-error").textContent = "";
-  newStep("pick"); newProfile = ""; $("ns-profiles").hidden = true; $("ns-profiles").innerHTML = "";
+  newLocal = local; localInfo = local ? null : localInfo; renderLocal(); if (local) loadLocal();
+  $("ns-filter").value = ""; $("ns-error").textContent = "";
+  newProfile = ""; $("ns-profiles").hidden = true; $("ns-profiles").innerHTML = "";
   $("ns-folders").dataset.html = ""; $("ns-folders").innerHTML = `<div class="hint">Loading…</div>`;
   try {
     const res = await request("/api/folders", { cache: "no-store" }, 8000), d = await res.json().catch(() => ({}));
@@ -2743,10 +2730,6 @@ function closeNew({ fromHistory = false } = {}) {
   if ($("newsheet").hidden) return;
   $("newsheet").hidden = true;
   if (!fromHistory && phone && history.state?.sb === "new") history.back();
-}
-function newStep(step) {
-  $("ns-pick").hidden = step !== "pick"; $("ns-form").hidden = step !== "form";
-  if (step === "form") { const f = newFolders.find((f) => f.path === newCwd); $("ns-folder").textContent = (f?.label ?? short(newCwd)) + (f?.profile && f.profile !== "claude" ? ` (${f.profile} profile)` : ""); $("ns-name").placeholder = newCwd.split("/").pop(); $("ns-error").textContent = ""; }
 }
 /* Profile chips (All, claude, personal, …): only when the folders span more than one profile. The folder decides the
    profile (config.profiles); the chip only filters, and the spawn sends the folder's profile so the server can check it. */
@@ -2765,36 +2748,45 @@ function renderFolders() {
 }
 $("newbtn-list").onclick = () => openNew();
 $("localbtn-list").onclick = () => openNew({ local: true });
-$("ns-localon").addEventListener("change", () => { renderLocal(); if ($("ns-localon").checked) loadLocal(); });
 loadLocal();
 $("ns-close").onclick = () => closeNew();
-$("ns-change").onclick = () => newStep("pick");
 $("ns-filter").addEventListener("input", renderFolders);
 $("ns-profiles").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-profile]"); if (!b) return;
   newProfile = b.dataset.profile; renderProfiles(); renderFolders();
 });
 $("ns-folders").addEventListener("click", (e) => {
-  const b = e.target.closest(".nsf"); if (!b) return;
-  newCwd = b.dataset.path; newStep("form"); if (!phone) $("ns-prompt").focus();
+  const b = e.target.closest(".nsf"); if (b) startIn(b.dataset.path);
 });
 $("newsheet").addEventListener("click", (e) => { if (e.target === $("newsheet") && !phone) closeNew(); });
 addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("newsheet").hidden) closeNew(); });
-$("ns-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const prompt = $("ns-prompt").value.trim(), name = $("ns-name").value.trim(), btn = $("ns-start");
-  btn.disabled = true; btn.textContent = "Starting…"; $("ns-error").textContent = "";
+async function startIn(cwd) {
+  if (starting) return;
+  const box = $("ns-folders"), folder = newFolders.find((f) => f.path === cwd), local = newLocal;
+  const row = [...box.querySelectorAll(".nsf")].find((b) => b.dataset.path === cwd);
+  starting = true; box.classList.add("busy"); row?.classList.add("starting"); $("ns-error").textContent = "";
   try {
-    const local = $("ns-localon").checked;
-    const profile = newFolders.find((f) => f.path === newCwd)?.profile;
-    const r = await post("/api/spawn", { cwd: newCwd, name, prompt, ...(profile ? { profile } : {}), ...(local ? { local: true } : {}) }, 90_000);
+    const r = await post("/api/spawn", { cwd, ...(folder?.profile ? { profile: folder.profile } : {}), ...(local ? { local: true } : {}) }, 90_000);
     closeNew();
-    $("ns-done").textContent = `Started ${r.local ? "🦙 " : ""}${r.name} in ${$("ns-folder").textContent}. It shows up here once it's running (if Claude asks something first, like trusting the folder, a grey row says so).`;
-    setTimeout(() => { if ($("ns-done").textContent.startsWith(`Started ${r.name} `)) $("ns-done").textContent = ""; }, 60_000);
+    started = { tmux: r.tmux, name: r.name, at: Date.now() };
+    const note = `Starting ${r.local ? "🦙 " : ""}${r.name} in ${folder?.label ?? short(cwd)}. It opens here once it's running (if Claude asks something first, like trusting the folder, a grey row says so).`;
+    $("ns-done").textContent = note;
+    setTimeout(() => { if ($("ns-done").textContent === note) $("ns-done").textContent = ""; }, 60_000);
     if (phone) setTab("list");
   } catch (err) { $("ns-error").textContent = err.net ? "No connection to the Mac. Nothing was started; try again." : err.message; }
-  finally { btn.disabled = false; btn.textContent = "Start session"; }
-});
+  finally { starting = false; box.classList.remove("busy"); row?.classList.remove("starting"); }
+}
+/* Opens the session ＋ New just started, once it's in the list. Not if you opened another one or left the list meanwhile
+   (then it's just a row), nor while the phone's history.back() from the sheet is still landing (it would close it again). */
+function openStarted(list) {
+  if (!started || history.state?.sb === "new") return;
+  if (selected || !$("newsheet").hidden || (phone && document.body.dataset.tab !== "list") || Date.now() - started.at > 300_000) { started = null; return; }
+  const s = list.find((s) => (started.tmux ? s.tmux?.split(":")[0] === started.tmux : s.name === started.name));
+  if (!s) return;
+  started = null; $("ns-done").textContent = "";
+  select(s.sessionId);
+  if (!phone) $("p-input").focus();
+}
 $("remoteinfo").innerHTML = location.protocol === "https:"
   ? `Opened through Tailscale (${esc(location.host)}). Add it to your home screen from the browser menu for a full screen app.`
   : `On this Mac only. For your phone: run <code>sb remote on</code> and open the https link it prints (Tailscale on, same login).`;

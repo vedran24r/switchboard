@@ -25,6 +25,8 @@ export interface SpawnResult {
   profile: string;
   cwd: string;
   attach: string;
+  /** The tmux session it runs in (backend "tmux"): how the page finds it in the list and opens it. */
+  tmux?: string;
   local?: boolean;
 }
 
@@ -81,7 +83,7 @@ export async function spawnSession(req: SpawnRequest, config: Config = loadConfi
     if (!lm.up) fail(`The local model isn't answering at ${lm.chatUrl} (${lm.error}).${lm.startHint ? ` ${lm.startHint}` : ""}`);
     const tname = uniqueName(profile, cwd);
     startInOwnTmux(tname, cwd, config.configDirs[profile] ? expand(config.configDirs[profile]) : "", ["-n", name], tail, config, config.localModel.command);
-    const result: SpawnResult = { name, backend: "tmux", profile, cwd, attach: `sb attach ${tname}`, local: true };
+    const result: SpawnResult = { name, backend: "tmux", profile, cwd, attach: `sb attach ${tname}`, tmux: tname, local: true };
     mkdirSync(STATE_DIR, { recursive: true });
     appendFileSync(path.join(STATE_DIR, "spawned.jsonl"), JSON.stringify({ ...result, group: req.group ?? name, at: Date.now() }) + "\n");
     return result;
@@ -91,7 +93,7 @@ export async function spawnSession(req: SpawnRequest, config: Config = loadConfi
   if (config.backend !== "bg") {
     const tname = uniqueName(profile, cwd);
     startInOwnTmux(tname, cwd, config.configDirs[profile] ? expand(config.configDirs[profile]) : "", ["-n", name], tail, config);
-    result = { name, backend: "tmux", profile, cwd, attach: `sb attach ${tname}` };
+    result = { name, backend: "tmux", profile, cwd, attach: `sb attach ${tname}`, tmux: tname };
   } else {
     if (!prompt) fail("A prompt is required for a claude --bg session (backend \"bg\")");
     const configDir = config.configDirs[profile];

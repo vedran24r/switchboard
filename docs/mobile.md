@@ -95,7 +95,7 @@ columns are filled in by hand after trying it for real.
 | Live terminal view (read-only) | Chat / Terminal toggle, polled 1 s | ✅ | ☐ | ☐ |
 | Terminal touch: scroll, text size | scrolls by touch; A− / A+ in the Terminal view (pinch would zoom the whole page) | ✅ | ☐ | ☐ |
 | Sends survive a weak signal (outbox, no doubles) | outbox `sb-outbox` + server dedupe by message id (`typeOnce`) | ✅ | ☐ | ☐ |
-| Start a new session (folder + name) | ＋ New in Sessions (and on the map): folder list, name, first prompt | ✅ | ☐ | ☐ |
+| Start a new session | ＋ New in Sessions (and on the map): tap a folder, it starts and opens | ✅ | ☐ | ☐ |
 | Every new `claude` typeable from the phone | `sb run` wrapper (in `~/.zshrc` at the switchover) | ✅ | ☐ | ☐ |
 | Take over a read-only session ("continue on phone") | Take over in the sheet: `claude --resume` in our tmux | ✅ | ☐ | ☐ |
 | Rename / end a session | Rename (types /rename) and End (sb-*/pk-* only, confirm) in the sheet | ✅ | ☐ | ☐ |
