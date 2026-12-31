@@ -130,7 +130,12 @@ Three columns: the Switchboard chat (drag its right edge to resize), the session
     By hand: `/handoff`, then `/clear`, then `Read <the file it names> and continue.`
   - **⏱ Auto handoff:** the same, by itself, once that session is over `handoffTokens` (300k) and has been idle for
     `autoHandoffIdleMinutes` (5) — both in `~/.switchboard/config.json`. It stays on after each handoff; a failed one
-    turns it off.
+    turns it off for that session. **On by default** for every new session started through Switchboard (`sb run`,
+    `sb spawn`, ＋ New, Take over); sessions already open when this default arrived keep what they had. It waits while the
+    session works, waits on you, has agents running or has unsent text in its box, and it never ends the session: the old
+    conversation stays in `/resume`. Off for one session: its ⏱ button or `sb autohandoff off NAME` (remembered). Off for
+    all: `sb autohandoff off`, or `"autoHandoff": false` in the config (sessions you turned on by hand stay on).
+    The profile needs the `/handoff` skill; without it the first try fails, nothing is cleared, and it turns off there.
 - **Shell and slash commands:** a `!command` or `/command` you send shows as your own 🖥 line with its output folded.
 
 ### Voice
@@ -249,6 +254,7 @@ Personal values live only here, never in the repo. Start from `config.example.js
 | `maxLiveSpawned` | At most this many live sessions started by Switchboard (default 5). |
 | `backend` | Where new sessions start: `tmux` (default, our own) or `bg` (`claude --bg`). |
 | `handoffTokens`, `contextWindow`, `staleHours` | The red ring (default 300k tokens), the % base (1M), when idle becomes stale (4 h). |
+| `autoHandoff`, `autoHandoffIdleMinutes` | Auto handoff on for every new session (default `true`), and how long it must be idle first (5 min). |
 | `domains`, `sessionStyles` | Icon and colour by folder, or by session name. |
 | `vocabulary`, `corrections` | Whisper spelling hints, and heard → meant fixes. |
 | `remoteLogins`, `remotePort` | Tailscale logins allowed in, and the HTTPS port (8443). |

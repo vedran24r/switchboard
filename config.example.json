@@ -6,6 +6,7 @@
   "maxLiveSpawned": 5,
   "remoteLogins": ["you@example.com"],
   "handoffTokens": 300000,
+  "autoHandoff": true,
   "autoHandoffIdleMinutes": 5,
   "staleHours": 4,
   "domains": [

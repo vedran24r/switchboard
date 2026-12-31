@@ -189,6 +189,9 @@ read the matching bullet here before touching that area. Add new ones here, and 
   ⏱ Auto handoff (armed ids in `handoff-auto.json`, `autoHandoffTick`): starts the same job once an armed session is
   idle/stale, over `handoffTokens` and quiet for `autoHandoffIdleMinutes` (default 5, so never mid-thought). The arm moves
   to the new sessionId after /clear (via the done job); a failed handoff since arming disarms it (no retry loop).
+  On by default since 2026-12-31 (config `autoHandoff`): `sb-*` sessions with `startedAt` ≥ `since` in `handoff-default.json`
+  are armed without being in `handoff-auto.json`. "Off" is kept there by sessionId and by pid + tmux name, or a /clear by hand
+  would switch it back on. Running background agents hold it back (the registry says idle then).
 - Async click handlers that redraw `#p-actions` must check `selected` after their await (Auto's redrew Beta's buttons into
   the next session's sheet).
 - The session list is in start order (`Session.startedAt`, the registry's `startedAt`), never re-sorted by state: Vedran

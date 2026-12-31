@@ -51,7 +51,24 @@ to `~/.zshrc` and open a new terminal.
    send something straight to one session.
 5. **＋ New** above the list starts a new session in any folder.
 
-Nothing is sent without you: every click types into a session exactly what you'd have typed yourself.
+Every click types into a session exactly what you'd have typed yourself. The one thing on by default that types without a
+click in a running conversation is auto handoff, below.
+
+## Auto handoff (on by default)
+
+A long conversation costs more on every turn. So once a session you started through Switchboard is over 300k tokens and
+has been idle for 5 minutes, Switchboard types into it what you would: `/handoff` (it writes a note), `/clear`, then
+`Read <the note> and continue.` It never interrupts a working session and never ends one; the old conversation stays in
+`/resume`.
+
+```bash
+sb autohandoff              # is it on, and for which sessions
+sb autohandoff off          # off for all new sessions (on: turn it back on)
+sb autohandoff off NAME     # off for one session (or its ⏱ button on the page)
+```
+The same settings are in `~/.switchboard/config.json`: `"autoHandoff": false`, `"handoffTokens"`,
+`"autoHandoffIdleMinutes"`. Every step is logged in `~/.switchboard/handoff.log`. It needs a `/handoff` skill in your
+Claude profile that writes the note and ends with `Handoff written: <path>`. By hand, type the same three lines yourself.
 
 ## Optional extras
 

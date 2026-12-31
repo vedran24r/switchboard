@@ -644,11 +644,11 @@ test("running agents: foreground until its result, background until its finish n
 });
 
 /** A live registry entry for one test only (this process's pid, so it counts as alive); removed afterwards. */
-async function withExtraSession(entry: { configDir: string; name: string; cwd: string; tmux?: string; kind?: string; status?: string; sessionId?: string; updatedAt?: number; pid?: number; procStart?: string }, fn: (id: string) => Promise<void>) {
+async function withExtraSession(entry: { configDir: string; name: string; cwd: string; tmux?: string; kind?: string; status?: string; sessionId?: string; updatedAt?: number; pid?: number; procStart?: string; startedAt?: number }, fn: (id: string) => Promise<void>) {
   const { rmSync } = await import("node:fs");
   const file = path.join(home, entry.configDir, "sessions", `${entry.name}.json`), sessionId = entry.sessionId ?? `${entry.name.toLowerCase()}-1111-2222`;
   mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify({ pid: entry.pid ?? process.pid, procStart: entry.procStart, sessionId, cwd: entry.cwd, kind: entry.kind ?? "interactive", name: entry.name, status: entry.status ?? "idle", tmux: entry.tmux, updatedAt: entry.updatedAt ?? Date.now() }));
+  writeFileSync(file, JSON.stringify({ pid: entry.pid ?? process.pid, procStart: entry.procStart, startedAt: entry.startedAt, sessionId, cwd: entry.cwd, kind: entry.kind ?? "interactive", name: entry.name, status: entry.status ?? "idle", tmux: entry.tmux, updatedAt: entry.updatedAt ?? Date.now() }));
   try { await fn(sessionId); } finally { rmSync(file, { force: true }); }
 }
 
@@ -1742,5 +1742,62 @@ test("auto trust: Continue on a Settings Warning only about the organization's m
   } finally {
     for (const t of Object.keys(panes)) try { execFileSync("tmux", [...OWN_TMUX, "kill-session", "-t", `=${t}:`], { stdio: "ignore" }); } catch {}
     writeFileSync(log, before);
+  }
+});
+
+test("auto handoff by default: new sb-* sessions are on, older and blocked ones aren't; off is remembered; agents hold it back", async () => {
+  const { setAutoHandoff, listAutoHandoff, autoHandoffTick } = await import("../src/handoff.ts");
+  const { loadConfig: load, setConfigValue } = await import("../src/config.ts");
+  const { rmSync } = await import("node:fs");
+  const now = Date.now(), old = now - 10 * 60_000;
+  const defaults = path.join(fx.state, "handoff-default.json"), configFile = path.join(fx.state, "config.json"), before = readFileSync(configFile, "utf8");
+  const slug = fx.folders.a.replace(/[^a-zA-Z0-9]/g, "-");
+  const transcript = (id: string) => path.join(home, ".claude", "projects", slug, `${id}.jsonl`);
+  const fresh = { configDir: ".claude", name: "Fresh", cwd: fx.folders.a, tmux: "sb-claude-fresh:@6.%6", updatedAt: old, startedAt: now - 20 * 60_000 };
+  const big = JSON.stringify({ type: "assistant", timestamp: new Date(old).toISOString(), message: { model: "claude-test", content: [{ type: "text", text: "done" }], usage: { input_tokens: 10, cache_read_input_tokens: 400_000 } } }) + "\n";
+  const agent = JSON.stringify({ type: "assistant", timestamp: new Date(old).toISOString(), message: { model: "claude-test", content: [{ type: "tool_use", id: "toolu_ag", name: "Agent", input: { description: "dig", prompt: "x" } }], usage: { input_tokens: 10, cache_read_input_tokens: 400_000 } } }) + "\n";
+  const put = (id: string, text: string) => { writeFileSync(transcript(id), text); utimesSync(transcript(id), old / 1000, old / 1000); };
+  const reset = () => { writeFileSync(defaults, JSON.stringify({ since: now - 60 * 60_000, off: [] })); writeFileSync(path.join(fx.state, "handoff-auto.json"), "{}"); writeFileSync(path.join(fx.state, "handoff-jobs.json"), "[]"); };
+  try {
+    reset();
+    assert.equal(config.autoHandoff, true, "on when the config doesn't say");
+    await withFakeTmux(async (log) => {
+      const typed = () => [...log().matchAll(/send-keys -t =sb-claude-fresh: -l -- (.+)$/gm)].map((m) => m[1]);
+      put("agents-1111-2222", big + agent);
+      await withExtraSession({ ...fresh, sessionId: "agents-1111-2222" }, async (id) => {
+        assert.equal(listSessions(config).find((s) => s.sessionId === id)?.agents.length, 1);
+        assert.ok(listAutoHandoff(config).includes(id));
+        await autoHandoffTick(config);
+        assert.deepEqual(typed(), [], "an agent is still running: waits");
+      });
+      put("fresh-1111-2222", big);
+      await withExtraSession(fresh, async (id) => {
+        assert.ok(!listAutoHandoff({ ...config, autoHandoff: false }).includes(id), "the setting turns it off");
+        setAutoHandoff(id, false, config);
+        await autoHandoffTick(config);
+        assert.deepEqual(typed(), [], "turned off for this one");
+        setAutoHandoff(id, true, config); setAutoHandoff(id, false, config);
+      });
+      await withExtraSession({ ...fresh, sessionId: "cleared-1111-2222" }, async (id) => {
+        assert.ok(!listAutoHandoff(config).includes(id), "still off after a /clear by hand (same process, new sessionId)");
+        setAutoHandoff(id, true, config);
+        assert.ok(listAutoHandoff(config).includes(id));
+      });
+      reset();
+      await withExtraSession(fresh, async () => { await autoHandoffTick(config); assert.deepEqual(typed(), ["/handoff"], "no setup needed"); });
+    });
+    reset();
+    await withExtraSession({ ...fresh, startedAt: now - 2 * 60 * 60_000 }, async (id) => assert.ok(!listAutoHandoff(config).includes(id), "open before the default came in"));
+    await withExtraSession({ ...fresh, cwd: fx.folders.client }, async (id) => assert.ok(!listAutoHandoff(config).includes(id), "blocked folder"));
+    await withExtraSession({ ...fresh, tmux: undefined }, async (id) => assert.ok(!listAutoHandoff(config).includes(id), "not in our tmux"));
+    setConfigValue("autoHandoff", false);
+    assert.equal(load().autoHandoff, false);
+    assert.deepEqual({ ...JSON.parse(readFileSync(configFile, "utf8")), autoHandoff: undefined }, { ...JSON.parse(before), autoHandoff: undefined }, "the other settings stay");
+    writeFileSync(configFile, "{ broken");
+    assert.throws(() => setConfigValue("autoHandoff", true), /isn't valid JSON/);
+    assert.equal(readFileSync(configFile, "utf8"), "{ broken");
+  } finally {
+    writeFileSync(configFile, before); reset(); rmSync(defaults, { force: true });
+    for (const id of ["agents-1111-2222", "fresh-1111-2222"]) rmSync(transcript(id), { force: true });
   }
 });

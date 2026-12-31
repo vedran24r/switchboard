@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { HOME, loadConfig } from "./config.ts";
+import { HOME, loadConfig, setConfigValue } from "./config.ts";
+import { listAutoHandoff, setAutoHandoff } from "./handoff.ts";
 import { say, sendByName, startDispatcher } from "./dispatcher.ts";
 import { listSessions } from "./sessions.ts";
 import { localStatus } from "./local.ts";
@@ -17,6 +18,10 @@ const HELP = `sb — Switchboard: one voice channel, many Claude sessions
   sb send NAME TEXT         type TEXT into session NAME (for profiles SendMessage can't reach, e.g. game;
                             allowed profiles: sendProfiles in ~/.switchboard/config.json; blocked folders stay blocked)
   sb ls [--json]            every live session: state, context, folder (and its profile, when not "claude")
+  sb autohandoff            is auto handoff on by default, and for which live sessions
+  sb autohandoff on|off     the default for new sessions (autoHandoff in ~/.switchboard/config.json)
+  sb autohandoff on|off NAME
+                            just that session
   sb remote on|off|status   open the map on your phone: HTTPS on your tailnet only (tailscale serve,
                             port remotePort; logins allowed: remoteLogins in ~/.switchboard/config.json)
   sb spawn --cwd DIR --name NAME [--profile P] [--group G] [--local] PROMPT
@@ -106,6 +111,20 @@ async function main(argv: string[]) {
       const { pulsed, unknown } = (await res.json()) as { pulsed: string[]; unknown: string[] };
       if (unknown.length) console.error(`warning: no live session called ${unknown.map((n) => `"${n}"`).join(", ")} (ignored)`);
       return console.log(pulsed.length ? `pulsed (${kind}): ${pulsed.join(", ")}` : "nothing pulsed");
+    }
+    case "autohandoff": {
+      const [sub, ...words] = rest, name = words.join(" ").trim();
+      if (sub && sub !== "on" && sub !== "off") throw new Error("usage: sb autohandoff [on|off] [NAME]");
+      if (sub && name) {
+        const hits = listSessions().filter((s) => s.name.toLowerCase() === name.toLowerCase());
+        if (hits.length !== 1) throw new Error(hits.length ? `${hits.length} live sessions are called "${name}". Use its ⏱ button on the page.` : `No live session called "${name}" (sb ls lists them).`);
+        setAutoHandoff(hits[0].sessionId, sub === "on");
+        return console.log(`Auto handoff ${sub} for ${hits[0].name}.`);
+      }
+      if (sub) setConfigValue("autoHandoff", sub === "on");
+      const config = loadConfig(), sessions = listSessions(config), armed = new Set(listAutoHandoff(config, sessions));
+      console.log(`Default for new sessions: ${config.autoHandoff ? "on" : "off"} (over ${Math.round(config.handoffTokens / 1000)}k tokens and idle ${config.autoHandoffIdleMinutes} min)`);
+      return console.log(`On now for: ${sessions.filter((s) => armed.has(s.sessionId)).map((s) => s.name).join(", ") || "no live session"}`);
     }
     case "remote": {
       // Same as running by hand: tailscale serve --bg --https=8443 http://127.0.0.1:8790 (off: --https=8443 off).

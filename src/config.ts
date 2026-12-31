@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -24,7 +24,9 @@ export interface Config {
   contextWindow: number;
   /** Context size (tokens) from which a session should be handed off or compacted: every turn re-reads all of it. */
   handoffTokens: number;
-  /** Auto handoff (a session's ↻ Auto toggle): hand it off once it's over handoffTokens and idle this many minutes. */
+  /** Auto handoff is on by itself for every new session started through Switchboard (sb-* tmux); false = only where you turn it on. */
+  autoHandoff: boolean;
+  /** Auto handoff (a session's ⏱ toggle): hand it off once it's over handoffTokens and idle this many minutes. */
   autoHandoffIdleMinutes: number;
   /**
    * Answer "trust this folder" / "Adding a new directory" by itself on sessions Switchboard started (autoTrustTick), and
@@ -66,6 +68,7 @@ const DEFAULTS: Config = {
   backend: "tmux",
   contextWindow: 1_000_000,
   handoffTokens: 300_000,
+  autoHandoff: true,
   autoHandoffIdleMinutes: 5,
   autoTrust: true,
   staleHours: 4,
@@ -90,6 +93,18 @@ export function loadConfig(): Config {
   } catch {
     return DEFAULTS;
   }
+}
+
+/** Change one setting in config.json and keep the rest. A file that isn't valid JSON is left alone (throws). */
+export function setConfigValue(key: keyof Config, value: unknown) {
+  const file = path.join(STATE_DIR, "config.json");
+  let current: Record<string, unknown> = {};
+  if (existsSync(file)) {
+    try { current = JSON.parse(readFileSync(file, "utf8")); }
+    catch { throw new Error(`${file} isn't valid JSON, so nothing was changed. Fix it first.`); }
+  }
+  mkdirSync(STATE_DIR, { recursive: true });
+  writeFileSync(file, JSON.stringify({ ...current, [key]: value }, null, 2) + "\n");
 }
 
 export function profileFor(cwd: string, config: Config): string {

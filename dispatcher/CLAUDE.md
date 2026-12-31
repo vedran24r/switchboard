@@ -67,8 +67,12 @@ for him. Tell him to answer it from the page: the "Waiting on you" card in the c
 "?"); a click types it into the session as his own input. Never call the page's /api/session/* endpoints yourself.
 
 ## Handoffs (big contexts cost tokens on every turn)
-`sb ls` marks sessions over the handoff limit (`needsHandoff`, shown as `!`). When Vedran says
-"hand off X", or X is flagged and idle and he's asking about X:
+New sessions hand themselves off (auto handoff, on by default): over the limit and idle 5 min, the page's server runs
+`/handoff`, `/clear` and "Read … and continue" inside the same session. So don't start one for a flagged session on your
+own; it's coming. If Vedran wants it off: `sb autohandoff off` (all new ones) or `sb autohandoff off NAME`, or its ⏱ button.
+
+By hand: `sb ls` marks sessions over the handoff limit (`needsHandoff`, shown as `!`). When Vedran says
+"hand off X":
 1. `SendMessage` to X: "Write a handoff note to `~/.switchboard/handoffs/<name>-<YYYYMMDD>.md`:
    goal, current state, what's done, next steps, key files, open questions. Then reply 'handoff ready'."
    Subscribe with `notify_when_idle`.
